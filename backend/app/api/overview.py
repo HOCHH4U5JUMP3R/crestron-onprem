@@ -89,4 +89,9 @@ def inventory(db: Session = Depends(get_db)):
             rows.append({"id": None, "name": p.get("name", ""), "kind": "usb", "room": d.room.name if d.room else "",
                          "path": location_path(d.room) if d.room else "", "model": p.get("name", ""),
                          "serial": "", "mac": "", "firmware": "", "hostname": f"an {d.name}", "ip": ""})
+        for disp in (d.details or {}).get("displays", []) or []:
+            rows.append({"id": None, "name": f"Display {disp.get('manufacturer', '')}".strip(), "kind": "display",
+                         "room": d.room.name if d.room else "", "path": location_path(d.room) if d.room else "",
+                         "model": disp.get("model", ""), "serial": disp.get("serial", ""), "mac": "",
+                         "firmware": "", "hostname": f"an {d.name}", "ip": ""})
     return rows

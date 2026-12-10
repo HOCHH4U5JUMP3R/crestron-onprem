@@ -8,13 +8,14 @@ param(
   [Parameter(Mandatory)] [string]$ServerUrl,
   [Parameter(Mandatory)] [string]$Token,
   [string[]]$ExpectedPeripherals = @(),
+  [int]$ExpectedDisplays = 2,
   [string]$InstallDir = 'C:\ProgramData\CrestronOnPrem'
 )
 $ErrorActionPreference = 'Stop'
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -Force (Join-Path $PSScriptRoot 'mtr-agent.ps1') $InstallDir
-@{ ServerUrl = $ServerUrl; Token = $Token; ExpectedPeripherals = $ExpectedPeripherals } |
+@{ ServerUrl = $ServerUrl; Token = $Token; ExpectedPeripherals = $ExpectedPeripherals; ExpectedDisplays = $ExpectedDisplays } |
   ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $InstallDir 'agent-config.json')
 
 # Nur SYSTEM und Administratoren duerfen den Ordner lesen (der Schluessel liegt darin)

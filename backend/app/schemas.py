@@ -113,6 +113,14 @@ class AgentPeripheral(BaseModel):
     instance_id: str = ""
 
 
+class AgentDisplay(BaseModel):
+    manufacturer: str = ""
+    model: str = ""
+    serial: str = ""
+    active: bool | None = None
+    connection: str = ""
+
+
 class AgentReport(BaseModel):
     hostname: str = ""
     model: str = ""
@@ -126,4 +134,7 @@ class AgentReport(BaseModel):
     pending_reboot: bool | None = None
     disk_free_gb: float | None = None
     peripherals: list[AgentPeripheral] = []
+    # Displays, die Windows ueber HDMI erkennt (aus den EDID-Daten)
+    displays: list[AgentDisplay] = []
+    expected_displays: int | None = None
     errors: list[str] = []

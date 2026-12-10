@@ -110,6 +110,16 @@ onMounted(load)
               </li>
             </ul>
           </template>
+          <template v-if="device.details?.displays">
+            <p><strong>Displays über HDMI</strong>
+              <span class="muted" v-if="device.details.expected_displays"> (erwartet: {{ device.details.expected_displays }})</span></p>
+            <ul>
+              <li v-for="(d, i) in device.details.displays" :key="d.serial || i">
+                {{ d.manufacturer }} {{ d.model }} <span class="muted">SN {{ d.serial || '–' }} · {{ d.connection || '?' }}{{ d.active === false ? ' · inaktiv' : '' }}</span>
+              </li>
+              <li v-if="!device.details.displays.length" class="muted">Kein Display erkannt.</li>
+            </ul>
+          </template>
           <p class="muted" v-if="device.details?.mtr_app_version">Teams-Rooms-App {{ device.details.mtr_app_version }}</p>
         </div>
         <div v-if="device.kind === 'samsung_mdc' && device.details" class="card" style="margin-bottom: 16px">

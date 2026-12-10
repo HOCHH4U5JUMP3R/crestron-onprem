@@ -66,7 +66,18 @@ def test_agent_report_and_overview(logged_in):
     events = c.get(f"/api/devices/{dev['id']}/events").json()
     assert {e["type"] for e in events} >= {"status", "usage"}
 
+    report["mtr_app_running"] = True
+    report["expected_displays"] = 2
+    report["displays"] = [{"manufacturer": "SAM", "model": "QM55C", "serial": "H4ZT900123", "active": True}]
+    c.post("/api/agent/report", json=report, headers={"X-Agent-Token": token})
+    d = c.get(f"/api/devices/{dev['id']}").json()
+    assert d["status"] == "warning" and "1 von 2 Displays" in d["status_reason"]
+    report["displays"].append({"manufacturer": "SAM", "model": "QM55C", "serial": "H4ZT900124", "active": True})
+    c.post("/api/agent/report", json=report, headers={"X-Agent-Token": token})
+    assert c.get(f"/api/devices/{dev['id']}").json()["status"] == "online"
+
     inv = c.get("/api/inventory").json()
+    assert any(r["serial"] == "H4ZT900124" for r in inv)
     assert any(r["model"] == "UC-SB1-CAM" for r in inv)
     assert c.get("/api/analytics?days=7").status_code == 200
 

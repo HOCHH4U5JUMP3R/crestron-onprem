@@ -21,8 +21,8 @@ Gerätetypen im System:
 | Typ | Für | Abfrage |
 | --- | --- | --- |
 | Crestron (CresNext-API) | Touchpanels TS-1070/TS-1080, AirMedia AM-3100/3200 | HTTPS-Login am Gerät, liest Modell, Seriennummer, MAC, Firmware |
-| Samsung-Display (MDC) | Samsung QM | TCP 1515: Ein/Aus, Seriennummer, Firmware, Modell, Temperatur |
-| Teams-Rooms-PC (Agent) | CCC-110-T, CCC-120-T, UC-Engine | Agent meldet sich jede Minute |
+| Teams-Rooms-PC (Agent) | CCC-110-T, CCC-120-T, UC-Engine | Agent meldet sich jede Minute, inkl. USB-Peripherie und der per HDMI angeschlossenen Displays |
+| Samsung-Display (MDC) | Samsung-Displays **mit** Netzwerkanschluss | TCP 1515: Ein/Aus, Seriennummer, Firmware, Modell, Temperatur. Bei euch derzeit nicht genutzt |
 | Nur Ping | alles andere im Netz | Erreichbarkeit |
 | Nur Inventar | Zubehör ohne Netz, z. B. AM-TX3-100 | keine Abfrage |
 
@@ -73,6 +73,10 @@ docker compose exec -T db pg_dump -U crestron crestron | gzip > /mnt/backup/cres
    ```
 3. Test ohne Senden: `powershell -File C:\ProgramData\CrestronOnPrem\mtr-agent.ps1 -DryRun`
 
+Die Samsung-Displays hängen nicht im Netz. Der Agent liest sie über das HDMI-Kabel aus (Hersteller, Modell,
+Seriennummer) und meldet eine Warnung, wenn weniger als `-ExpectedDisplays` (Standard 2) erkannt werden.
+Ob ein Display gerade eingeschaltet ist, lässt sich so nicht sicher sagen: Im Standby melden viele Displays sich weiter.
+
 Ob ein Meeting läuft, erkennt der Agent daran, dass Mikrofon oder Kamera gerade benutzt werden.
 Das ist eine Näherung und wird im Testraum geprüft.
 
@@ -80,8 +84,8 @@ Das ist eine Näherung und wird im Testraum geprüft.
 
 1. `tools/port-test.ps1` mit den IPs des Testraums auf dem Win11-Rechner laufen lassen.
 2. **Crestron:** Port 443 zu Touchpanel und AirMedia muss offen sein. Eigenes Service-Konto anlegen, nicht das Standardkonto nutzen.
-3. **Samsung QM:** Einstellungen → ID-Einstellungen: Geräte-ID setzen, „PC-Verbindungskabel“ auf „RJ-45 (LAN)“.
-   Die Geräte-ID im System beim Display eintragen. Verlangt das Display eine MDC-PIN/„Secured Protocol“, ist das noch nicht umgesetzt.
+3. **Samsung QM:** Mit `mtr-agent.ps1 -DryRun` prüfen, ob beide Displays unter `displays` mit Seriennummer erscheinen.
+   Danach ein Display ausschalten und ein HDMI-Kabel ziehen und schauen, was der Agent jeweils meldet.
 4. Geräte im Webinterface anlegen und auf der Geräteseite **Jetzt abfragen** drücken. Fehler stehen direkt am Gerät.
 
 ## Entwicklung

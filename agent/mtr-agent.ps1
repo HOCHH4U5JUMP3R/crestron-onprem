@@ -7,7 +7,8 @@
 .NOTES
   Laeuft mit Windows PowerShell 5.1, keine Zusatzmodule noetig.
   Konfiguration in agent-config.json neben diesem Skript:
-    { "ServerUrl": "http://10.0.0.50:8000", "Token": "...", "ExpectedPeripherals": ["UC-SB1-CAM", "AUDIO-POD"] }
+    { "ServerUrl": "http://10.0.0.50:8000", "Token": "...", "ExpectedPeripherals": ["UC-SB1-CAM", "AUDIO-POD"],
+      "ExpectedDisplays": 2 }
 #>
 [CmdletBinding()]
 param(
@@ -80,6 +81,36 @@ foreach ($expected in @($config.ExpectedPeripherals)) {
   }
 }
 
+# --- Displays ueber HDMI (EDID) ---
+# Die Samsung-Displays haengen nicht im Netz. Windows liest aber Hersteller, Modell und Seriennummer
+# ueber das HDMI-Kabel aus. Ein fehlendes Display = Kabel ab, Display stromlos oder defekt.
+# Ein Display im Standby wird je nach Modell weiter als verbunden gemeldet.
+function ConvertFrom-EdidString($codes) {
+  if (-not $codes) { return '' }
+  (($codes | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) -join '').Trim()
+}
+function Get-OutputName([int64]$Code) {
+  switch ($Code) { 0 { 'VGA' } 4 { 'DVI' } 5 { 'HDMI' } 10 { 'DisplayPort' } 11 { 'DisplayPort' } 2147483648 { 'Intern' } default { "Typ $Code" } }
+}
+$connections = @{}
+Try-Get {
+  Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorConnectionParams | ForEach-Object {
+    $connections[$_.InstanceName] = Get-OutputName ([int64]$_.VideoOutputTechnology)
+  }
+} | Out-Null
+$displays = @(Try-Get {
+  Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object {
+    [pscustomobject]@{
+      manufacturer = ConvertFrom-EdidString $_.ManufacturerName
+      model        = ConvertFrom-EdidString $_.UserFriendlyName
+      serial       = ConvertFrom-EdidString $_.SerialNumberID
+      active       = [bool]$_.Active
+      connection   = "$($connections[$_.InstanceName])"
+    }
+  }
+} @())
+$expectedDisplays = if ($config.ExpectedDisplays) { [int]$config.ExpectedDisplays } else { $null }
+
 $report = [ordered]@{
   hostname        = $env:COMPUTERNAME
   manufacturer    = if ($cs) { "$($cs.Manufacturer)" } else { '' }
@@ -93,6 +124,8 @@ $report = [ordered]@{
   pending_reboot  = $pendingReboot
   disk_free_gb    = if ($disk) { [math]::Round($disk.FreeSpace / 1GB, 1) } else { $null }
   peripherals     = @($peripherals)
+  displays        = @($displays)
+  expected_displays = $expectedDisplays
   errors          = @($errors)
 }
 

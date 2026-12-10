@@ -1,0 +1,66 @@
+export type Status = 'online' | 'warning' | 'offline' | 'unknown'
+export type LocationKind = 'site' | 'building' | 'floor' | 'room'
+export type DeviceKind = 'cresnext' | 'samsung_mdc' | 'mtr_pc' | 'ping' | 'manual'
+
+export interface Location { id: number; name: string; kind: LocationKind; parent_id: number | null; notes: string }
+export interface Device {
+  id: number; name: string; kind: DeviceKind; ip: string; room_id: number | null
+  model: string; serial: string; mac: string; firmware: string; hostname: string; notes: string
+  username: string; has_password: boolean; mdc_id: number; has_agent_token: boolean
+  status: Status; status_reason: string; last_seen: string | null; last_check: string | null
+  details: Record<string, any>
+}
+export interface DeviceEvent { id: number; ts: string; type: string; key: string; value: string; data: Record<string, any> }
+export interface RoomOverview {
+  id: number; name: string; path: string; status: Status; device_count: number; offline_count: number; in_meeting: boolean
+}
+export interface User { id: number; username: string }
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+
+export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(path, {
+    method: options.method ?? 'GET',
+    headers: options.body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    credentials: 'same-origin',
+  })
+  if (res.status === 401 && !path.startsWith('/api/login')) {
+    window.location.hash = '#/login'
+  }
+  if (!res.ok) {
+    let msg = `Fehler ${res.status}`
+    try {
+      const data = await res.json()
+      if (typeof data.detail === 'string') msg = data.detail
+      else if (Array.isArray(data.detail)) msg = data.detail.map((d: any) => d.msg).join(', ')
+    } catch { /* keine JSON-Antwort */ }
+    throw new ApiError(res.status, msg)
+  }
+  return res.json() as Promise<T>
+}
+
+export const kindLabels: Record<LocationKind, string> = {
+  site: 'Standort', building: 'Gebäude', floor: 'Etage', room: 'Raum',
+}
+export const deviceKindLabels: Record<DeviceKind, string> = {
+  cresnext: 'Crestron (CresNext-API)', samsung_mdc: 'Samsung-Display (MDC)', mtr_pc: 'Teams-Rooms-PC (Agent)',
+  ping: 'Nur Ping', manual: 'Nur Inventar',
+}
+export const statusLabels: Record<Status, string> = {
+  online: 'Online', warning: 'Warnung', offline: 'Offline', unknown: 'Unbekannt',
+}
+
+export function fmtTime(ts: string | null): string {
+  return ts ? new Date(ts).toLocaleString('de-DE') : '–'
+}
+
+export function locationPath(id: number | null, all: Location[]): string {
+  const byId = new Map(all.map((l) => [l.id, l]))
+  const parts: string[] = []
+  let cur = id != null ? byId.get(id) : undefined
+  while (cur) { parts.unshift(cur.name); cur = cur.parent_id != null ? byId.get(cur.parent_id) : undefined }
+  return parts.join(' / ')
+}

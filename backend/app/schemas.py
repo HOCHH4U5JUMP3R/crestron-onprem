@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .models import DeviceKind, DeviceStatus, LocationKind
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    username: str
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
+    password: str = Field(min_length=10)
+
+
+class PasswordChange(BaseModel):
+    old_password: str
+    new_password: str = Field(min_length=10)
+
+
+class LocationIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    kind: LocationKind
+    parent_id: int | None = None
+    notes: str = ""
+
+
+class LocationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    kind: LocationKind
+    parent_id: int | None
+    notes: str
+
+
+class DeviceIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    kind: DeviceKind
+    ip: str = ""
+    room_id: int | None = None
+    model: str = ""
+    serial: str = ""
+    mac: str = ""
+    firmware: str = ""
+    hostname: str = ""
+    notes: str = ""
+    username: str = ""
+    # Leer lassen = Passwort nicht aendern
+    password: str | None = None
+    mdc_id: int = 0
+
+
+class DeviceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    kind: DeviceKind
+    ip: str
+    room_id: int | None
+    model: str
+    serial: str
+    mac: str
+    firmware: str
+    hostname: str
+    notes: str
+    username: str
+    has_password: bool = False
+    mdc_id: int
+    has_agent_token: bool = False
+    status: DeviceStatus
+    status_reason: str
+    last_seen: datetime | None
+    last_check: datetime | None
+    details: dict
+
+
+class EventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    device_id: int
+    ts: datetime
+    type: str
+    key: str
+    value: str
+    data: dict
+
+
+class RoomOverview(BaseModel):
+    id: int
+    name: str
+    path: str
+    status: DeviceStatus
+    device_count: int
+    offline_count: int
+    in_meeting: bool
+
+
+class AgentPeripheral(BaseModel):
+    name: str
+    status: str = ""
+    device_class: str = ""
+    instance_id: str = ""
+
+
+class AgentReport(BaseModel):
+    hostname: str = ""
+    model: str = ""
+    manufacturer: str = ""
+    serial: str = ""
+    os_version: str = ""
+    uptime_seconds: int | None = None
+    mtr_app_running: bool | None = None
+    mtr_app_version: str = ""
+    in_meeting: bool | None = None
+    pending_reboot: bool | None = None
+    disk_free_gb: float | None = None
+    peripherals: list[AgentPeripheral] = []
+    errors: list[str] = []

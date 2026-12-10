@@ -1,0 +1,28 @@
+"""Konfiguration aus Umgebungsvariablen."""
+import os
+
+
+def _bool(name: str, default: bool) -> bool:
+    return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "ja"}
+
+
+class Settings:
+    def __init__(self) -> None:
+        self.database_url = os.environ.get("DATABASE_URL", "sqlite:///./crestron-onprem.db")
+        # Geheimer Schluessel fuer Sitzungs-Cookies und die Verschluesselung der Geraete-Passwoerter.
+        self.secret_key = os.environ.get("APP_SECRET", "")
+        self.admin_username = os.environ.get("ADMIN_USERNAME", "admin")
+        self.admin_password = os.environ.get("ADMIN_PASSWORD", "")
+        # Abfrageintervall des Collectors in Sekunden.
+        self.collector_interval = int(os.environ.get("COLLECTOR_INTERVAL", "60"))
+        self.collector_enabled = _bool("COLLECTOR_ENABLED", True)
+        # Crestron-Geraete nutzen selbstsignierte Zertifikate. Nur einschalten, wenn
+        # die Geraete Zertifikate der internen PKI haben.
+        self.cresnext_verify_tls = _bool("CRESNEXT_VERIFY_TLS", False)
+        # Ein Teams-Rooms-PC gilt als offline, wenn der Agent so lange nichts gemeldet hat.
+        self.agent_timeout = int(os.environ.get("AGENT_TIMEOUT", "300"))
+        self.static_dir = os.environ.get("STATIC_DIR", "")
+        self.cookie_secure = _bool("COOKIE_SECURE", False)
+
+
+settings = Settings()

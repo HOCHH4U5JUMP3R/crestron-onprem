@@ -1,0 +1,52 @@
+"""Empfang der Meldungen des PowerShell-Agents auf den Teams-Rooms-PCs."""
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import Device, DeviceStatus
+from ..schemas import AgentReport
+from ..security import hash_token
+from ..services import set_status, set_usage, update_inventory
+
+router = APIRouter(prefix="/api/agent", tags=["Agent"])
+
+
+@router.post("/report")
+def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Session = Depends(get_db)):
+    if not x_agent_token:
+        raise HTTPException(401, "Agent-Schluessel fehlt")
+    device = db.scalar(select(Device).where(Device.agent_token_hash == hash_token(x_agent_token)))
+    if device is None:
+        raise HTTPException(401, "Unbekannter Agent-Schluessel")
+
+    model = " ".join(p for p in (body.manufacturer, body.model) if p).strip()
+    update_inventory(db, device, {"hostname": body.hostname, "serial": body.serial, "model": model,
+                                  "firmware": body.os_version})
+
+    details = dict(device.details or {})
+    details.update({
+        "uptime_seconds": body.uptime_seconds,
+        "mtr_app_running": body.mtr_app_running,
+        "mtr_app_version": body.mtr_app_version,
+        "pending_reboot": body.pending_reboot,
+        "disk_free_gb": body.disk_free_gb,
+        "peripherals": [p.model_dump() for p in body.peripherals],
+        "agent_errors": body.errors,
+    })
+    device.details = details
+    if body.in_meeting is not None:
+        set_usage(db, device, "in_meeting", body.in_meeting)
+
+    problems = []
+    if body.mtr_app_running is False:
+        problems.append("Teams-Rooms-App laeuft nicht")
+    bad = [p.name for p in body.peripherals if p.status and p.status.upper() not in ("OK", "UNKNOWN")]
+    if bad:
+        problems.append("Peripherie mit Fehler: " + ", ".join(bad[:5]))
+    if body.disk_free_gb is not None and body.disk_free_gb < 5:
+        problems.append(f"Wenig Speicher frei ({body.disk_free_gb:.1f} GB)")
+
+    set_status(db, device, DeviceStatus.warning if problems else DeviceStatus.online, "; ".join(problems))
+    db.commit()
+    return {"ok": True}

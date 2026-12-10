@@ -1,0 +1,24 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+import LoginView from './views/LoginView.vue'
+import OverviewView from './views/OverviewView.vue'
+import RoomsView from './views/RoomsView.vue'
+import DevicesView from './views/DevicesView.vue'
+import DeviceView from './views/DeviceView.vue'
+import InventoryView from './views/InventoryView.vue'
+import AnalyticsView from './views/AnalyticsView.vue'
+import UsersView from './views/UsersView.vue'
+
+export const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    { path: '/', redirect: '/overview' },
+    { path: '/login', component: LoginView, meta: { public: true } },
+    { path: '/overview', component: OverviewView },
+    { path: '/rooms', component: RoomsView },
+    { path: '/devices', component: DevicesView },
+    { path: '/devices/:id', component: DeviceView, props: true },
+    { path: '/inventory', component: InventoryView },
+    { path: '/analytics', component: AnalyticsView },
+    { path: '/users', component: UsersView },
+  ],
+})

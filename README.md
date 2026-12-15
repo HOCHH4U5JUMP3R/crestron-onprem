@@ -46,8 +46,9 @@ Gerätetypen im System:
    ```bash
    docker compose up -d --build
    ```
-   Danach im Browser `http://<IP-der-VM>:8000` öffnen und mit `ADMIN_USERNAME`/`ADMIN_PASSWORD` anmelden.
-   Unter „Benutzer“ das zweite Konto anlegen.
+   Danach im Browser `http://<IP-der-VM>` öffnen und mit `ADMIN_USERNAME`/`ADMIN_PASSWORD` anmelden.
+   Unter „Benutzer“ das zweite Konto anlegen. Der Dienst läuft auf Port 80; ein anderer Port lässt sich
+   mit `HTTP_PORT` in `.env` einstellen. Ist auf der VM die Firewall aktiv: `sudo ufw allow 80/tcp`.
 5. **Updates:** `git pull && docker compose up -d --build`
 
 ### Win11-Rechner als Host
@@ -67,11 +68,42 @@ docker compose exec -T db pg_dump -U crestron crestron | gzip > /mnt/backup/cres
 
 1. Im Webinterface das Gerät vom Typ „Teams-Rooms-PC (Agent)“ anlegen und auf der Geräteseite
    **Agent-Schlüssel erzeugen**. Der Schlüssel wird nur einmal angezeigt.
-2. Den Ordner `agent/` auf den PC kopieren und als Administrator ausführen:
+2. Den Ordner `agent/` auf den PC kopieren und in einer PowerShell als Administrator ausführen:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://<IP-der-VM>:8000 -Token <Schlüssel> -ExpectedPeripherals "UC-SB1-CAM","AUDIO-POD"
+   powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://<IP-der-VM> -Token <Schlüssel>
    ```
-3. Test ohne Senden: `powershell -File C:\ProgramData\CrestronOnPrem\mtr-agent.ps1 -DryRun`
+   Das Skript kopiert den Agent nach `C:\ProgramData\CrestronOnPrem` (nur SYSTEM und Administratoren
+   dürfen den Ordner lesen, weil der Schlüssel darin liegt) und richtet die geplante Aufgabe
+   **CrestronOnPrem-Agent** ein. Sie startet den Agent jede Minute unter dem Konto SYSTEM; zu sehen in
+   der Aufgabenplanung (`taskschd.msc`). Erneutes Ausführen aktualisiert Agent, Konfiguration und Aufgabe.
+3. Test ohne Senden:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File C:\ProgramData\CrestronOnPrem\mtr-agent.ps1 -DryRun
+   ```
+   Solange ein Administrator am PC angemeldet ist, läuft die Teams-Rooms-App nicht (`mtr_app_running: false`).
+4. Prüfen, ob die Aufgabe meldet:
+   ```powershell
+   Get-ScheduledTaskInfo -TaskName 'CrestronOnPrem-Agent' | Format-List LastRunTime, LastTaskResult
+   ```
+   `0` = erfolgreich, `267009` = läuft gerade. Hängt sie dauerhaft, erreicht der PC den Server nicht:
+   `Test-NetConnection <IP-der-VM> -Port 80`.
+
+Einstellungen stehen in `C:\ProgramData\CrestronOnPrem\agent-config.json` und werden bei jedem Lauf neu gelesen:
+
+| Wert | Bedeutung |
+| --- | --- |
+| `ServerUrl` | Adresse des Servers, z. B. `http://10.0.0.50` |
+| `Token` | Agent-Schlüssel aus dem Webinterface |
+| `ExpectedPeripherals` | Namensteile, die im Windows-Gerätenamen eines angeschlossenen Geräts vorkommen müssen; fehlt eines, meldet der Agent `MISSING`. Vorerst leer lassen, siehe unten |
+| `ExpectedDisplays` | erwartete Anzahl Displays (Standard 2); `0` schaltet die Prüfung ab, z. B. für Tests am Arbeitsplatz |
+
+**Achtung bei `ExpectedPeripherals`:** Die Crestron-Treiber legen virtuelle Geräte wie „Crestron UC-SB2-CAM Device“
+oder „Crestron TSWx80 Device“ an (Kennung `ROOT\HIDCLASS\…`). Sie sind immer da, auch ohne angeschlossene Hardware,
+und taugen nicht als Prüfung. Die echten Namen von Soundbar und Audio-Pod werden im Testraum ermittelt
+(USB-Liste mit und ohne angeschlossene Soundbar vergleichen):
+```powershell
+Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USB*' | Sort-Object Class | Format-Table Class, FriendlyName, InstanceId -AutoSize
+```
 
 Die Samsung-Displays hängen nicht im Netz. Der Agent liest sie über das HDMI-Kabel aus (Hersteller, Modell,
 Seriennummer) und meldet eine Warnung, wenn weniger als `-ExpectedDisplays` (Standard 2) erkannt werden.
@@ -83,8 +115,8 @@ Das ist eine Näherung und wird im Testraum geprüft.
 ## Testraum: was zu prüfen ist
 
 1. `tools/port-test.ps1` mit den IPs des Testraums auf dem Win11-Rechner laufen lassen.
-2. **Crestron:** Port 443 zu Touchpanel und AirMedia muss offen sein. Eigenes Service-Konto anlegen, nicht das Standardkonto nutzen.
-3. **Samsung QM:** Mit `mtr-agent.ps1 -DryRun` prüfen, ob beide Displays unter `displays` mit Seriennummer erscheinen.
+2. **Crestron:** Port 443 zu Touchpanel und AirMedia muss offen sein. Im System das einheitliche Admin-Konto der Geräte hinterlegen.
+3. **Samsung QM:** Mit dem Testlauf (`-DryRun`, siehe oben) prüfen, ob beide Displays unter `displays` mit Seriennummer erscheinen.
    Danach ein Display ausschalten und ein HDMI-Kabel ziehen und schauen, was der Agent jeweils meldet.
 4. Geräte im Webinterface anlegen und auf der Geräteseite **Jetzt abfragen** drücken. Fehler stehen direkt am Gerät.
 

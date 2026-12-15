@@ -28,7 +28,7 @@ services:
       CRESNEXT_VERIFY_TLS: ${CRESNEXT_VERIFY_TLS:-false}
       AGENT_TIMEOUT: ${AGENT_TIMEOUT:-300}
     ports:
-      - "8000:8000"
+      - "${HTTP_PORT:-80}:8000"
 
 volumes:
   dbdata:

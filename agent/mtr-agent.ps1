@@ -7,16 +7,21 @@
 .NOTES
   Laeuft mit Windows PowerShell 5.1, keine Zusatzmodule noetig.
   Konfiguration in agent-config.json neben diesem Skript:
-    { "ServerUrl": "http://10.0.0.50:8000", "Token": "...", "ExpectedPeripherals": ["UC-SB1-CAM", "AUDIO-POD"],
-      "ExpectedDisplays": 2 }
+    { "ServerUrl": "http://10.0.0.50", "Token": "...", "ExpectedPeripherals": [], "ExpectedDisplays": 2 }
+  ExpectedDisplays 0 schaltet die Display-Pruefung ab (z. B. fuer Tests am Arbeitsplatz).
 #>
 [CmdletBinding()]
 param(
-  [string]$ConfigPath = (Join-Path $PSScriptRoot 'agent-config.json'),
+  [string]$ConfigPath = '',
   [switch]$DryRun   # nur anzeigen, was gesendet wuerde
 )
 
 $ErrorActionPreference = 'Stop'
+
+# $PSScriptRoot ist in Windows PowerShell 5.1 im param-Block leer, daher hier ermitteln
+if (-not $ConfigPath) {
+  $ConfigPath = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'agent-config.json'
+}
 $errors = New-Object System.Collections.Generic.List[string]
 
 function Try-Get([scriptblock]$Block, $Default = $null) {

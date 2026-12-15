@@ -121,6 +121,23 @@ class AgentDisplay(BaseModel):
     connection: str = ""
 
 
+class AgentCrestronDevice(BaseModel):
+    """Ein Crestron-Geraet, das der Agent im Netz seines Raums gefunden hat."""
+    ip: str = ""
+    hostname: str = ""
+    mac: str = ""
+    model: str = ""
+    serial: str = ""
+    firmware: str = ""
+    # Antwort der Autodiscovery, z. B. "TS-1080-UC-B [v3.001.0024 ...] @E-00107f..."
+    discovery: str = ""
+    # True = CresNext-Abfrage ok, False = fehlgeschlagen, None = nicht versucht (keine Zugangsdaten)
+    api_ok: bool | None = None
+    api_error: str = ""
+    # Geraet hat eine Netzwerkverbindung zu diesem PC (z. B. das Touchpanel des Raums)
+    paired: bool = False
+
+
 class AgentReport(BaseModel):
     hostname: str = ""
     model: str = ""
@@ -137,4 +154,7 @@ class AgentReport(BaseModel):
     # Displays, die Windows ueber HDMI erkennt (aus den EDID-Daten)
     displays: list[AgentDisplay] = []
     expected_displays: int | None = None
+    # Crestron-Geraete im Raum; nur auswerten, wenn der Agent die Suche wirklich ausgefuehrt hat
+    crestron_discovery_ran: bool = False
+    crestron_devices: list[AgentCrestronDevice] = []
     errors: list[str] = []

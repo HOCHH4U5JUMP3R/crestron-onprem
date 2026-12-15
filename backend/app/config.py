@@ -19,6 +19,10 @@ class Settings:
         # Crestron-Geraete nutzen selbstsignierte Zertifikate. Nur einschalten, wenn
         # die Geraete Zertifikate der internen PKI haben.
         self.cresnext_verify_tls = _bool("CRESNEXT_VERIFY_TLS", False)
+        # Einheitliches Admin-Konto der Crestron-Geraete. Der Agent in jedem Raum holt es sich
+        # vom Server und fragt damit Touchpanel und AirMedia im eigenen Netz ab.
+        self.crestron_username = os.environ.get("CRESTRON_USERNAME", "")
+        self.crestron_password = os.environ.get("CRESTRON_PASSWORD", "")
         # Ein Teams-Rooms-PC gilt als offline, wenn der Agent so lange nichts gemeldet hat.
         self.agent_timeout = int(os.environ.get("AGENT_TIMEOUT", "300"))
         self.static_dir = os.environ.get("STATIC_DIR", "")

@@ -21,7 +21,7 @@ async function load() {
 const shown = computed(() => {
   const f = filter.value.toLowerCase()
   return devices.value.filter((d) =>
-    (roomFilter.value == null || d.room_id === roomFilter.value) &&
+    (roomFilter.value == null || (roomFilter.value === 0 ? d.room_id == null : d.room_id === roomFilter.value)) &&
     (!f || [d.name, d.ip, d.model, d.serial, d.hostname].join(' ').toLowerCase().includes(f)))
 })
 const rooms = computed(() => locations.value.filter((l) => l.kind === 'room')
@@ -48,6 +48,7 @@ onMounted(load)
   <div class="toolbar">
     <select v-model="roomFilter">
       <option :value="null">Alle Räume</option>
+      <option :value="0">Ohne Raum (neu gefunden)</option>
       <option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.label }}</option>
     </select>
     <input v-model="filter" placeholder="Suchen (Name, IP, Seriennummer …)" />

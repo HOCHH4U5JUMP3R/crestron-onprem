@@ -116,6 +116,191 @@ $displays = @(Try-Get {
 } @())
 $expectedDisplays = if ($config.ExpectedDisplays) { [int]$config.ExpectedDisplays } else { $null }
 
+# --- Crestron-Geraete im Netz des Raums (Touchpanel, AirMedia) ---
+# Der Agent steht im selben Subnetz wie die Geraete seines Raums. Er findet sie per Crestron-
+# Autodiscovery (UDP 41794) und fragt sie ueber die lokale CresNext-API ab. So muss der Server
+# weder Broadcasts noch Verbindungen in jedes Subnetz bekommen, und wechselnde IPs sind egal.
+$serverBase = $config.ServerUrl.TrimEnd('/')
+$agentHeaders = @{ 'X-Agent-Token' = $config.Token }
+
+# Zentrale Einstellungen vom Server: Crestron-Admin-Konto und die Geraete dieses Raums
+$serverConfig = Try-Get {
+  Invoke-RestMethod -Method Get -Uri "$serverBase/api/agent/config" -Headers $agentHeaders -TimeoutSec 15
+}
+$roomMacs = @()
+if ($serverConfig -and $serverConfig.room_macs) { $roomMacs = @($serverConfig.room_macs) }
+
+function ConvertTo-Mac([string]$Text) {
+  $hex = ($Text.ToLower() -replace '[^0-9a-f]', '')
+  if ($hex.Length -ne 12) { return '' }
+  (0..5 | ForEach-Object { $hex.Substring($_ * 2, 2) }) -join ':'
+}
+
+function Find-CrestronDevices([int]$TimeoutMs = 3000) {
+  # Anfrage: 0x14 00 00 00 01 04 00 03 00 00 + eigener Hostname, aufgefuellt auf 266 Bytes.
+  # Antwort: 0x15 ..., Hostname ab Byte 10, Beschreibung ab Byte 266, z. B.
+  # "TS-1080-UC-B [v3.001.0024 (...), #ABCD1234] @E-00107fabcdef"
+  $packet = New-Object byte[] 266
+  [byte[]]$head = 0x14, 0x00, 0x00, 0x00, 0x01, 0x04, 0x00, 0x03, 0x00, 0x00
+  [Array]::Copy($head, $packet, $head.Length)
+  $name = [Text.Encoding]::ASCII.GetBytes($env:COMPUTERNAME)
+  [Array]::Copy($name, 0, $packet, 10, [Math]::Min($name.Length, 250))
+
+  $ownIps = @()
+  $sockets = @()
+  $addresses = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
+    $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*'
+  }
+  foreach ($a in $addresses) {
+    $ownIps += $a.IPAddress
+    $ip = [Net.IPAddress]::Parse($a.IPAddress)
+    $bytes = $ip.GetAddressBytes()
+    $broadcast = New-Object byte[] 4
+    for ($i = 0; $i -lt 4; $i++) {
+      $bits = [Math]::Max(0, [Math]::Min(8, $a.PrefixLength - 8 * $i))
+      $mask = (0xFF -shl (8 - $bits)) -band 0xFF
+      $broadcast[$i] = $bytes[$i] -bor (0xFF -bxor $mask)
+    }
+    $targets = @([Net.IPAddress]::new($broadcast), [Net.IPAddress]::Broadcast)
+    # Geraete antworten teils an Port 41794; falls der schon belegt ist, zusaetzlich ein freier Port
+    foreach ($port in 41794, 0) {
+      $udp = $null
+      try {
+        $udp = New-Object Net.Sockets.UdpClient
+        $udp.EnableBroadcast = $true
+        $udp.Client.Bind([Net.IPEndPoint]::new($ip, $port))
+        foreach ($t in $targets) { [void]$udp.Send($packet, $packet.Length, [Net.IPEndPoint]::new($t, 41794)) }
+        $sockets += $udp
+      } catch {
+        if ($udp) { $udp.Close() }
+      }
+    }
+  }
+  if (-not $sockets) { throw 'Autodiscovery: kein Netzwerkanschluss zum Senden gefunden' }
+
+  $found = @{}
+  $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+  while ((Get-Date) -lt $deadline) {
+    foreach ($udp in $sockets) {
+      while ($udp.Available -gt 0) {
+        $ep = [Net.IPEndPoint]::new([Net.IPAddress]::Any, 0)
+        try { $data = $udp.Receive([ref]$ep) } catch { break }
+        $from = $ep.Address.ToString()
+        if ($data.Length -lt 11 -or $data[0] -ne 0x15 -or $ownIps -contains $from -or $found.ContainsKey($from)) { continue }
+        $text = [Text.Encoding]::ASCII.GetString($data)
+        $hostname = ($text.Substring(10).Split([char]0))[0].Trim()
+        $desc = if ($data.Length -gt 266) { ($text.Substring(266).Split([char]0))[0].Trim() } else { '' }
+        $mac = if ($desc -match '@E-([0-9A-Fa-f]{12})') { ConvertTo-Mac $Matches[1] } else { '' }
+        $firmware = if ($desc -match '\[v([^\s\]]+)') { $Matches[1] } else { '' }
+        $model = ($desc -split '\s*\[')[0].Trim()
+        $found[$from] = [pscustomobject]@{ ip = $from; hostname = $hostname; mac = $mac; model = $model;
+                                          firmware = $firmware; discovery = $desc }
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  foreach ($udp in $sockets) { $udp.Close() }
+  @($found.Values)
+}
+
+# Crestron-Geraete nutzen selbstsignierte Zertifikate; die Pruefung wird nur fuer diese Abfragen ausgesetzt
+if (-not ('CrestronTls' -as [type])) {
+  Add-Type @'
+using System.Net;
+public static class CrestronTls {
+  public static void TrustAll() { ServicePointManager.ServerCertificateValidationCallback = delegate { return true; }; }
+  public static void Reset() { ServicePointManager.ServerCertificateValidationCallback = null; }
+}
+'@
+}
+
+function Get-FirstValue($Object, [string[]]$Names) {
+  foreach ($n in $Names) {
+    $v = $Object.$n
+    if ($null -ne $v -and "$v" -ne '') { return "$v" }
+  }
+  ''
+}
+
+function Get-CresNextInfo([string]$Ip, [string]$User, [string]$Pass) {
+  $base = "https://$Ip"
+  $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+  $h = @{ Origin = $base; Referer = "$base/userlogin.html" }
+  Invoke-WebRequest -Uri "$base/userlogin.html" -WebSession $session -Headers $h -UseBasicParsing -TimeoutSec 8 | Out-Null
+  # Nach dem Login leitet das Geraet weiter; das Token steht in der Antwort davor
+  $r = Invoke-WebRequest -Uri "$base/userlogin.html" -Method Post -Body @{ login = $User; passwd = $Pass } `
+    -WebSession $session -Headers $h -UseBasicParsing -TimeoutSec 8 -MaximumRedirection 0 -ErrorAction SilentlyContinue
+  $cookies = @($session.Cookies.GetCookies($base) | ForEach-Object { $_.Name })
+  if (-not ($cookies -contains 'userstr' -or $cookies -contains 'AuthByPasswd')) {
+    throw 'Anmeldung fehlgeschlagen (Benutzer oder Passwort falsch?)'
+  }
+  if ($r -and $r.Headers['CREST-XSRF-TOKEN']) { $h['X-CREST-XSRF-TOKEN'] = $r.Headers['CREST-XSRF-TOKEN'] }
+  try {
+    $json = (Invoke-WebRequest -Uri "$base/Device/DeviceInfo" -WebSession $session -Headers $h `
+      -UseBasicParsing -TimeoutSec 8).Content | ConvertFrom-Json
+    $info = $json.Device.DeviceInfo
+    $hostname = ''
+    try {
+      $eth = (Invoke-WebRequest -Uri "$base/Device/Ethernet/HostName" -WebSession $session -Headers $h `
+        -UseBasicParsing -TimeoutSec 8).Content | ConvertFrom-Json
+      $hostname = "$($eth.Device.Ethernet.HostName)"
+    } catch { }
+    [pscustomobject]@{
+      model    = Get-FirstValue $info 'Model', 'ModelName', 'Name'
+      serial   = Get-FirstValue $info 'SerialNumber', 'Serial'
+      mac      = ConvertTo-Mac (Get-FirstValue $info 'MacAddress', 'MACAddress')
+      firmware = Get-FirstValue $info 'DeviceVersion', 'PufVersion', 'FirmwareVersion', 'Version'
+      hostname = $hostname
+    }
+  } finally {
+    try { Invoke-WebRequest -Uri "$base/logout" -WebSession $session -UseBasicParsing -TimeoutSec 5 | Out-Null } catch { }
+  }
+}
+
+$crestronRan = $false
+$crestronDevices = @()
+$discovered = @()
+try {
+  $discovered = @(Find-CrestronDevices)
+  $crestronRan = $true
+} catch {
+  $errors.Add("Autodiscovery: $($_.Exception.Message)")
+}
+if ($crestronRan) {
+  # Mit diesem PC verbundene Geraete (z. B. das Touchpanel des Raums) gehoeren sicher zum Raum
+  $peers = @(Try-Get {
+    Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | ForEach-Object { $_.RemoteAddress }
+  } @())
+  $user = if ($serverConfig) { "$($serverConfig.crestron_username)" } else { '' }
+  $pass = if ($serverConfig) { "$($serverConfig.crestron_password)" } else { '' }
+  $verifyTls = $serverConfig -and $serverConfig.crestron_verify_tls
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  if (-not $verifyTls) { [CrestronTls]::TrustAll() }
+  try {
+    foreach ($d in @($discovered | Select-Object -First 50)) {
+      $paired = $peers -contains $d.ip
+      $item = [ordered]@{ ip = $d.ip; hostname = $d.hostname; mac = $d.mac; model = $d.model; serial = '';
+                          firmware = $d.firmware; discovery = $d.discovery; api_ok = $null; api_error = '';
+                          paired = $paired }
+      # Per API nur die Geraete dieses Raums abfragen, nicht die der Nachbarraeume im selben Subnetz
+      $mine = $paired -or ($d.mac -and $roomMacs -contains $d.mac)
+      if ($mine -and $user) {
+        try {
+          $api = Get-CresNextInfo -Ip $d.ip -User $user -Pass $pass
+          foreach ($k in 'model', 'serial', 'mac', 'firmware', 'hostname') { if ($api.$k) { $item[$k] = $api.$k } }
+          $item.api_ok = $true
+        } catch {
+          $item.api_ok = $false
+          $item.api_error = "$($_.Exception.Message)"
+        }
+      }
+      $crestronDevices += [pscustomobject]$item
+    }
+  } finally {
+    if (-not $verifyTls) { [CrestronTls]::Reset() }
+  }
+}
+
 $report = [ordered]@{
   hostname        = $env:COMPUTERNAME
   manufacturer    = if ($cs) { "$($cs.Manufacturer)" } else { '' }
@@ -131,12 +316,13 @@ $report = [ordered]@{
   peripherals     = @($peripherals)
   displays        = @($displays)
   expected_displays = $expectedDisplays
+  crestron_discovery_ran = $crestronRan
+  crestron_devices = @($crestronDevices)
   errors          = @($errors)
 }
 
 $json = $report | ConvertTo-Json -Depth 5
 if ($DryRun) { $json; return }
 
-$uri = ($config.ServerUrl.TrimEnd('/')) + '/api/agent/report'
-Invoke-RestMethod -Method Post -Uri $uri -Body ([Text.Encoding]::UTF8.GetBytes($json)) `
-  -ContentType 'application/json; charset=utf-8' -Headers @{ 'X-Agent-Token' = $config.Token } -TimeoutSec 20 | Out-Null
+Invoke-RestMethod -Method Post -Uri "$serverBase/api/agent/report" -Body ([Text.Encoding]::UTF8.GetBytes($json)) `
+  -ContentType 'application/json; charset=utf-8' -Headers $agentHeaders -TimeoutSec 20 | Out-Null

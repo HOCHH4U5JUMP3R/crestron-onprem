@@ -95,3 +95,85 @@ def test_check_now_marks_unreachable_offline(logged_in):
                                        "room_id": room["id"]}).json()
     d = c.post(f"/api/devices/{dev['id']}/check").json()
     assert d["status"] == "offline"
+
+
+def test_agent_reports_crestron_devices_in_room(logged_in, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "crestron_username", "admin")
+    monkeypatch.setattr(settings, "crestron_password", "geheim")
+
+    c = logged_in
+    room = _room(c)
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    h = {"X-Agent-Token": token}
+
+    assert c.get("/api/agent/config").status_code == 401
+    cfg = c.get("/api/agent/config", headers=h).json()
+    assert cfg["crestron_username"] == "admin" and cfg["room_macs"] == []
+
+    panel = {"ip": "10.7.154.20", "hostname": "TS-1080-RAUM314", "mac": "00-10-7F-AA-BB-CC",
+             "model": "TS-1080-UC-B", "serial": "2214NEJ01234", "api_ok": True, "paired": True}
+    airmedia = {"ip": "10.7.154.21", "hostname": "AM-3200-RAUM314", "mac": "00107faabbdd",
+                "model": "AM-3200-WF"}
+    report = {"hostname": "A-AS1000150", "mtr_app_running": True, "crestron_discovery_ran": True,
+              "crestron_devices": [panel, airmedia]}
+    assert c.post("/api/agent/report", json=report, headers=h).status_code == 200
+
+    devs = {d["hostname"]: d for d in c.get("/api/devices").json() if d["kind"] == "cresnext"}
+    # Touchpanel ist mit dem PC verbunden -> gehoert zum Raum
+    assert devs["TS-1080-RAUM314"]["room_id"] == room["id"]
+    assert devs["TS-1080-RAUM314"]["status"] == "online"
+    assert devs["TS-1080-RAUM314"]["mac"] == "00:10:7f:aa:bb:cc"
+    # AirMedia hat keine Verbindung -> ohne Raum, muss einmal zugeordnet werden
+    am = devs["AM-3200-RAUM314"]
+    assert am["room_id"] is None and am["status"] == "unknown"
+    assert c.get("/api/agent/config", headers=h).json()["room_macs"] == ["00:10:7f:aa:bb:cc"]
+
+    upd = {k: am[k] for k in ("name", "kind", "ip", "model", "serial", "mac", "firmware", "hostname")}
+    upd["room_id"] = room["id"]
+    assert c.put(f"/api/devices/{am['id']}", json=upd).status_code == 200
+    airmedia.update({"api_ok": False, "api_error": "Anmeldung fehlgeschlagen"})
+    c.post("/api/agent/report", json=report, headers=h)
+    assert c.get(f"/api/devices/{am['id']}").json()["status"] == "warning"
+
+    # Neue IP per DHCP: dasselbe Geraet wird ueber die MAC wiedererkannt, kein Duplikat
+    panel_id = devs["TS-1080-RAUM314"]["id"]
+    panel["ip"] = "10.7.154.77"
+    report["crestron_devices"] = [panel]
+    c.post("/api/agent/report", json=report, headers=h)
+    cres = [d for d in c.get("/api/devices").json() if d["kind"] == "cresnext"]
+    assert len(cres) == 2
+    assert next(d for d in cres if d["id"] == panel_id)["ip"] == "10.7.154.77"
+    # AirMedia nicht mehr gefunden -> offline
+    assert c.get(f"/api/devices/{am['id']}").json()["status"] == "offline"
+
+    # Agent eines Nachbarraums im selben Subnetz aendert am Touchpanel nur die IP
+    other = c.post("/api/locations", json={"name": "Raum 3.15", "kind": "room",
+                                           "parent_id": room["parent_id"]}).json()
+    pc2 = c.post("/api/devices", json={"name": "MTR-PC-2", "kind": "mtr_pc", "room_id": other["id"]}).json()
+    t2 = c.post(f"/api/devices/{pc2['id']}/agent-token").json()["token"]
+    seen_from_neighbor = dict(panel, ip="10.7.154.78", api_ok=None, paired=False)
+    c.post("/api/agent/report", json={"crestron_discovery_ran": True, "crestron_devices": [seen_from_neighbor]},
+           headers={"X-Agent-Token": t2})
+    p = c.get(f"/api/devices/{panel_id}").json()
+    assert p["room_id"] == room["id"] and p["status"] == "online" and p["ip"] == "10.7.154.78"
+
+    # Aeltere Agents ohne Suche aendern nichts
+    c.post("/api/agent/report", json={"hostname": "A-AS1000150", "mtr_app_running": True}, headers=h)
+    assert len([d for d in c.get("/api/devices").json() if d["kind"] == "cresnext"]) == 2
+
+
+def test_collector_leaves_agent_managed_devices_alone():
+    import asyncio
+    from datetime import timedelta
+
+    from app.collector.runner import Target, probe
+    from app.models import DeviceKind, DeviceStatus, utcnow
+
+    fresh = Target(1, DeviceKind.cresnext, "10.7.154.20", "", "", 0, None, utcnow().isoformat())
+    assert asyncio.run(probe(fresh)).status is None
+    old = Target(1, DeviceKind.cresnext, "10.7.154.20", "", "", 0, None,
+                 (utcnow() - timedelta(hours=1)).isoformat())
+    r = asyncio.run(probe(old))
+    assert r.status == DeviceStatus.unknown

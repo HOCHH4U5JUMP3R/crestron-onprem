@@ -3,22 +3,41 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..db import get_db
 from ..models import Device, DeviceStatus
 from ..schemas import AgentReport
 from ..security import hash_token
-from ..services import set_status, set_usage, update_inventory
+from ..services import apply_agent_crestron, room_crestron_macs, set_status, set_usage, update_inventory
 
 router = APIRouter(prefix="/api/agent", tags=["Agent"])
 
 
-@router.post("/report")
-def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Session = Depends(get_db)):
-    if not x_agent_token:
+def _agent_device(token: str, db: Session) -> Device:
+    if not token:
         raise HTTPException(401, "Agent-Schluessel fehlt")
-    device = db.scalar(select(Device).where(Device.agent_token_hash == hash_token(x_agent_token)))
+    device = db.scalar(select(Device).where(Device.agent_token_hash == hash_token(token)))
     if device is None:
         raise HTTPException(401, "Unbekannter Agent-Schluessel")
+    return device
+
+
+@router.get("/config")
+def config(x_agent_token: str = Header(default=""), db: Session = Depends(get_db)):
+    """Einstellungen fuer den Agent, die zentral gepflegt werden (u. a. das Crestron-Admin-Konto)."""
+    device = _agent_device(x_agent_token, db)
+    return {
+        "crestron_username": settings.crestron_username,
+        "crestron_password": settings.crestron_password,
+        "crestron_verify_tls": settings.cresnext_verify_tls,
+        # Nur diese Geraete (und mit dem PC verbundene) fragt der Agent per API ab
+        "room_macs": room_crestron_macs(db, device.room_id),
+    }
+
+
+@router.post("/report")
+def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Session = Depends(get_db)):
+    device = _agent_device(x_agent_token, db)
 
     model = " ".join(p for p in (body.manufacturer, body.model) if p).strip()
     update_inventory(db, device, {"hostname": body.hostname, "serial": body.serial, "model": model,
@@ -39,6 +58,8 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
     device.details = details
     if body.in_meeting is not None:
         set_usage(db, device, "in_meeting", body.in_meeting)
+    if body.crestron_discovery_ran:
+        apply_agent_crestron(db, device, body.crestron_devices)
 
     problems = []
     if body.mtr_app_running is False:

@@ -20,16 +20,40 @@ Gerätetypen im System:
 
 | Typ | Für | Abfrage |
 | --- | --- | --- |
-| Crestron (CresNext-API) | Touchpanels TS-1070/TS-1080, AirMedia AM-3100/3200 | HTTPS-Login am Gerät, liest Modell, Seriennummer, MAC, Firmware |
+| Crestron (CresNext-API) | Touchpanels TS-1070/TS-1080, AirMedia AM-3100/3200 | Der Agent im Raum findet die Geräte per Autodiscovery und fragt sie per HTTPS ab (Modell, Seriennummer, MAC, Firmware). Von Hand mit IP angelegte Geräte fragt der Server selbst ab |
 | Teams-Rooms-PC (Agent) | CCC-110-T, CCC-120-T, UC-Engine | Agent meldet sich jede Minute, inkl. USB-Peripherie und der per HDMI angeschlossenen Displays |
 | Samsung-Display (MDC) | Samsung-Displays **mit** Netzwerkanschluss | TCP 1515: Ein/Aus, Seriennummer, Firmware, Modell, Temperatur. Bei euch derzeit nicht genutzt |
 | Nur Ping | alles andere im Netz | Erreichbarkeit |
 | Nur Inventar | Zubehör ohne Netz, z. B. AM-TX3-100 | keine Abfrage |
 
+## Netzwerk: eine Verbindung pro Raum
+
+Die Räume liegen an mehreren Standorten in verschiedenen Subnetzen (z. B. 10.7.154.x, 10.43.141.x), und die
+Geräte haben keine festen IP-Adressen. Deshalb fragt der Server die Geräte nicht selbst ab, sondern der Agent
+auf dem Teams-Rooms-PC erledigt das in seinem Raum und meldet alles an den Server:
+
+```
+Touchpanel, AirMedia ──(Autodiscovery UDP 41794, CresNext HTTPS, im selben Subnetz)──> Agent auf dem PC
+Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(VirtualBox NAT)──> VM mit dem Server
+```
+
+- Über Netzgrenzen läuft nur **PC → Server, TCP 80**. Pro Standort braucht es dafür eine Firewall-Freigabe
+  von den Konferenz-Subnetzen zum Win11-Rechner.
+- Der Win11-Rechner braucht eine Adresse, die sich nicht ändert: DHCP-Reservierung und am besten ein DNS-Name.
+  Den tragen die Agents als `-ServerUrl` ein.
+- Die VM hängt per **NAT** am Win11-Rechner und braucht keine eigene Freigabe im Netz (NAC).
+
 ## Installation auf der VirtualBox-VM
 
 1. **VM anlegen** auf dem Win11-Rechner: Ubuntu Server 24.04, 4 vCPU, 8–16 GB RAM, 100 GB Platte.
-   Netzwerk auf **Netzwerkbrücke** stellen, damit die VM eine eigene IP im Konferenz-VLAN bekommt. Feste IP vergeben.
+   Netzwerk: Adapter 1 an **NAT**, unter Erweitert → Port-Weiterleitung eine Regel TCP, Host-Port 80, Gast-Port 80
+   (IP-Felder leer lassen). Auf dem Win11-Rechner Port 80 eingehend freigeben (PowerShell als Administrator):
+   ```powershell
+   New-NetFirewallRule -DisplayName 'Crestron OnPrem' -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow
+   ```
+   Auf Rechnern, deren Firewall per Gruppenrichtlinie verwaltet wird, wirken lokale Regeln oft nicht
+   (`Get-NetFirewallProfile -PolicyStore ActiveStore` zeigt `AllowLocalFirewallRules`). Dann muss die Freigabe
+   über die Gruppenrichtlinie kommen.
 2. **Docker installieren** (in der VM):
    ```bash
    curl -fsSL https://get.docker.com | sudo sh
@@ -40,13 +64,13 @@ Gerätetypen im System:
    git clone https://github.com/HOCHH4U5JUMP3R/crestron-onprem.git
    cd crestron-onprem
    cp .env.example .env
-   nano .env    # DB_PASSWORD, APP_SECRET (openssl rand -hex 32) und ADMIN_PASSWORD setzen
+   nano .env    # DB_PASSWORD, APP_SECRET (openssl rand -hex 32), ADMIN_PASSWORD und das Crestron-Admin-Konto setzen
    ```
 4. **Starten:**
    ```bash
    docker compose up -d --build
    ```
-   Danach im Browser `http://<IP-der-VM>` öffnen und mit `ADMIN_USERNAME`/`ADMIN_PASSWORD` anmelden.
+   Danach im Browser `http://<Win11-Rechner>` öffnen und mit `ADMIN_USERNAME`/`ADMIN_PASSWORD` anmelden.
    Unter „Benutzer“ das zweite Konto anlegen. Der Dienst läuft auf Port 80; ein anderer Port lässt sich
    mit `HTTP_PORT` in `.env` einstellen. Ist auf der VM die Firewall aktiv: `sudo ufw allow 80/tcp`.
 5. **Updates:** `git pull && docker compose up -d --build`
@@ -70,7 +94,7 @@ docker compose exec -T db pg_dump -U crestron crestron | gzip > /mnt/backup/cres
    **Agent-Schlüssel erzeugen**. Der Schlüssel wird nur einmal angezeigt.
 2. Den Ordner `agent/` auf den PC kopieren und in einer PowerShell als Administrator ausführen:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://<IP-der-VM> -Token <Schlüssel>
+   powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://<Win11-Rechner> -Token <Schlüssel>
    ```
    Das Skript kopiert den Agent nach `C:\ProgramData\CrestronOnPrem` (nur SYSTEM und Administratoren
    dürfen den Ordner lesen, weil der Schlüssel darin liegt) und richtet die geplante Aufgabe
@@ -86,13 +110,13 @@ docker compose exec -T db pg_dump -U crestron crestron | gzip > /mnt/backup/cres
    Get-ScheduledTaskInfo -TaskName 'CrestronOnPrem-Agent' | Format-List LastRunTime, LastTaskResult
    ```
    `0` = erfolgreich, `267009` = läuft gerade. Hängt sie dauerhaft, erreicht der PC den Server nicht:
-   `Test-NetConnection <IP-der-VM> -Port 80`.
+   `Test-NetConnection <Win11-Rechner> -Port 80`.
 
 Einstellungen stehen in `C:\ProgramData\CrestronOnPrem\agent-config.json` und werden bei jedem Lauf neu gelesen:
 
 | Wert | Bedeutung |
 | --- | --- |
-| `ServerUrl` | Adresse des Servers, z. B. `http://10.0.0.50` |
+| `ServerUrl` | Adresse des Win11-Rechners mit dem Server, am besten sein DNS-Name |
 | `Token` | Agent-Schlüssel aus dem Webinterface |
 | `ExpectedPeripherals` | Namensteile, die im Windows-Gerätenamen eines angeschlossenen Geräts vorkommen müssen; fehlt eines, meldet der Agent `MISSING`. Vorerst leer lassen, siehe unten |
 | `ExpectedDisplays` | erwartete Anzahl Displays (Standard 2); `0` schaltet die Prüfung ab, z. B. für Tests am Arbeitsplatz |
@@ -109,13 +133,29 @@ Die Samsung-Displays hängen nicht im Netz. Der Agent liest sie über das HDMI-K
 Seriennummer) und meldet eine Warnung, wenn weniger als `-ExpectedDisplays` (Standard 2) erkannt werden.
 Ob ein Display gerade eingeschaltet ist, lässt sich so nicht sicher sagen: Im Standby melden viele Displays sich weiter.
 
+### Touchpanel und AirMedia
+
+Bei jedem Lauf sucht der Agent per Crestron-Autodiscovery (UDP 41794) nach Crestron-Geräten in seinem Subnetz.
+Das Admin-Konto dafür holt er sich vom Server (`CRESTRON_USERNAME`/`CRESTRON_PASSWORD` in `.env`), es liegt
+nicht auf den PCs. Wiedererkannt werden die Geräte an MAC-Adresse und Seriennummer; die IP wird nur mitgeschrieben.
+
+Liegen mehrere Räume im selben Subnetz, findet jeder Agent auch die Geräte der Nachbarräume. Deshalb:
+
+- Geräte mit einer Netzwerkverbindung zum PC (das Touchpanel des Raums) ordnet das System dem Raum des PCs zu.
+- Andere neue Geräte (meist AirMedia) erscheinen unter Geräte → **Ohne Raum (neu gefunden)** und werden einmalig
+  von Hand einem Raum zugeordnet. Danach bleiben sie zugeordnet, auch wenn sich die IP ändert.
+- Per API fragt ein Agent nur die Geräte seines eigenen Raums ab. Findet er eines davon nicht mehr, gilt es als offline.
+
 Ob ein Meeting läuft, erkennt der Agent daran, dass Mikrofon oder Kamera gerade benutzt werden.
 Das ist eine Näherung und wird im Testraum geprüft.
 
 ## Testraum: was zu prüfen ist
 
-1. `tools/port-test.ps1` mit den IPs des Testraums auf dem Win11-Rechner laufen lassen.
-2. **Crestron:** Port 443 zu Touchpanel und AirMedia muss offen sein. Im System das einheitliche Admin-Konto der Geräte hinterlegen.
+1. Vom Teams-Rooms-PC aus: `Test-NetConnection <Win11-Rechner> -Port 80` muss `True` liefern.
+2. **Crestron:** Admin-Konto in `.env` eintragen und den Server neu starten (`docker compose up -d`).
+   Im Testlauf (`-DryRun`) müssen Touchpanel und AirMedia unter `crestron_devices` erscheinen, mit
+   `api_ok: true` für die Geräte des Raums. Prüfen, ob das Touchpanel `paired: true` hat.
+   Erscheint nichts, blockt evtl. die Windows-Firewall des PCs die Antworten der Autodiscovery (UDP 41794).
 3. **Samsung QM:** Mit dem Testlauf (`-DryRun`, siehe oben) prüfen, ob beide Displays unter `displays` mit Seriennummer erscheinen.
    Danach ein Display ausschalten und ein HDMI-Kabel ziehen und schauen, was der Agent jeweils meldet.
 4. Geräte im Webinterface anlegen und auf der Geräteseite **Jetzt abfragen** drücken. Fehler stehen direkt am Gerät.

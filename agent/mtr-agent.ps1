@@ -355,5 +355,10 @@ $report = [ordered]@{
 $json = $report | ConvertTo-Json -Depth 5
 if ($DryRun) { $json; return }
 
+# Letzte Meldung zum Nachlesen (z. B. nach einem Meeting, wenn am Geraet keine Konsole offen ist)
+try {
+  $json | Set-Content -Encoding UTF8 -Path (Join-Path (Split-Path -Parent $ConfigPath) 'last-report.json')
+} catch { }
+
 Invoke-RestMethod -Method Post -Uri "$serverBase/api/agent/report" -Body ([Text.Encoding]::UTF8.GetBytes($json)) `
   -ContentType 'application/json; charset=utf-8' -Headers $agentHeaders -TimeoutSec 20 | Out-Null

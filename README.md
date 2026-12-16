@@ -37,7 +37,7 @@ Touchpanel, AirMedia ──(Autodiscovery UDP 41794, CresNext HTTPS, im selben S
 Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(VirtualBox NAT)──> VM mit dem Server
 ```
 
-- Über Netzgrenzen läuft nur **PC → Server, TCP 443 (HTTPS; während der Umstellung auch 80)**. Pro Standort braucht es dafür eine Firewall-Freigabe
+- Über Netzgrenzen läuft nur **PC → Server, TCP 80** (HTTP, unverschlüsselt; siehe „Bekannte Grenzen“). Pro Standort braucht es dafür eine Firewall-Freigabe
   von den Konferenz-Subnetzen zum Win11-Rechner.
 - Der Win11-Rechner braucht eine Adresse, die sich nicht ändert: DHCP-Reservierung und am besten ein DNS-Name.
   Den tragen die Agents als `-ServerUrl` ein.
@@ -46,11 +46,10 @@ Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(Virt
 ## Installation auf der VirtualBox-VM
 
 1. **VM anlegen** auf dem Win11-Rechner: Ubuntu Server 24.04, 4 vCPU, 8–16 GB RAM, 100 GB Platte.
-   Netzwerk: Adapter 1 an **NAT**, unter Erweitert → Port-Weiterleitung zwei Regeln: TCP Host-Port 80 → Gast-Port 80
-   und TCP Host-Port 443 → Gast-Port 443 (IP-Felder leer lassen). Auf dem Win11-Rechner beide Ports eingehend
-   freigeben (PowerShell als Administrator):
+   Netzwerk: Adapter 1 an **NAT**, unter Erweitert → Port-Weiterleitung eine Regel TCP, Host-Port 80, Gast-Port 80
+   (IP-Felder leer lassen). Auf dem Win11-Rechner Port 80 eingehend freigeben (PowerShell als Administrator):
    ```powershell
-   New-NetFirewallRule -DisplayName 'Crestron OnPrem' -Direction Inbound -Protocol TCP -LocalPort 80,443 -Action Allow
+   New-NetFirewallRule -DisplayName 'Crestron OnPrem' -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow
    ```
    Auf Rechnern, deren Firewall per Gruppenrichtlinie verwaltet wird, wirken lokale Regeln oft nicht
    (`Get-NetFirewallProfile -PolicyStore ActiveStore` zeigt `AllowLocalFirewallRules`). Dann muss die Freigabe
@@ -65,15 +64,16 @@ Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(Virt
    git clone https://github.com/HOCHH4U5JUMP3R/crestron-onprem.git
    cd crestron-onprem
    cp .env.example .env
-   nano .env    # DB_PASSWORD, APP_SECRET (openssl rand -hex 32), ADMIN_PASSWORD, AGENT_ENROLL_KEY,
-                # das Crestron-Admin-Konto und SERVER_NAME (DNS-Name des Win11-Rechners) setzen
+   nano .env    # DB_PASSWORD, APP_SECRET (openssl rand -hex 32), ADMIN_PASSWORD, AGENT_ENROLL_KEY
+                # und das Crestron-Admin-Konto setzen
    ```
 4. **Starten:**
    ```bash
    docker compose up -d --build
    ```
-   Danach im Browser `https://<SERVER_NAME>` öffnen und mit `ADMIN_USERNAME`/`ADMIN_PASSWORD` anmelden.
-   Unter „Benutzer“ das zweite Konto anlegen. Ist auf der VM die Firewall aktiv: `sudo ufw allow 80,443/tcp`.
+   Danach im Browser `http://<Win11-Rechner>` öffnen und mit `ADMIN_USERNAME`/`ADMIN_PASSWORD` anmelden.
+   Unter „Benutzer“ das zweite Konto anlegen. Der Dienst läuft auf Port 80; ein anderer Port lässt sich
+   mit `HTTP_PORT` in `.env` einstellen. Ist auf der VM die Firewall aktiv: `sudo ufw allow 80/tcp`.
 5. **Updates:** `git pull && docker compose up -d --build`
 
 ## Betrieb
@@ -91,23 +91,6 @@ Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(Virt
   ohne Fenster, **CrestronOnPrem-VM-Stop** fährt sie sauber herunter, sobald Windows neu startet oder
   ausgeschaltet wird. Das Passwort des Kontos wird einmal abgefragt und in der Aufgabenplanung gespeichert
   (bei Passwortänderung das Skript erneut ausführen). In der VM starten die Container danach von selbst.
-
-### HTTPS
-
-Vor dem Server läuft Caddy als Reverse-Proxy (`deploy/Caddyfile`): HTTPS auf 443 für `SERVER_NAME`,
-dazu vorerst weiter HTTP auf 80, damit bereits installierte Agents nicht abreißen.
-
-1. **Zertifikat:** Am besten ein Zertifikat der Firmen-CA für `SERVER_NAME` anfordern. Domänen-PCs vertrauen
-   ihm automatisch. Die Dateien als `certs/server.crt` (inkl. Zwischenzertifikate) und `certs/server.key` ablegen
-   und in `.env` `CADDY_TLS=/certs/server.crt /certs/server.key` setzen.
-   Ohne Firmen-Zertifikat (`CADDY_TLS=internal`) stellt Caddy selbst eines aus. Dann muss dessen
-   Stammzertifikat auf allen PCs und Browsern als vertrauenswürdig importiert werden:
-   `docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt`
-2. `docker compose up -d` und `https://<SERVER_NAME>` im Browser prüfen.
-3. Agents umstellen: `install-agent.ps1` mit `-ServerUrl https://<SERVER_NAME>` erneut ausführen
-   (per Softwareverteilung). Test auf einem PC: `Invoke-WebRequest https://<SERVER_NAME> -UseBasicParsing`.
-4. Wenn alle Agents per HTTPS melden: in `.env` `HTTP_MODE=redir` und `COOKIE_SECURE=true` setzen,
-   `docker compose up -d`. Port 80 leitet dann nur noch auf HTTPS um.
 
 ### Datensicherung
 
@@ -237,6 +220,7 @@ Ohne `DATABASE_URL` nutzt das Backend eine lokale SQLite-Datei, im Betrieb Postg
 
 ## Bekannte Grenzen
 
-- Das Webinterface läuft vorerst über HTTP im VLAN. HTTPS mit einem Zertifikat der internen PKI ist der nächste Schritt.
 - Tabellen werden beim Start angelegt; für spätere Änderungen am Datenmodell kommen Migrationen (Alembic) dazu.
 - Firmware-Updates und Konfiguration der Geräte sind noch nicht enthalten.
+- Die Verbindung läuft per HTTP und ist nicht verschlüsselt. Wer im Netz mitlesen kann, sieht Anmeldedaten
+  des Webinterfaces, die Agent-Schlüssel und das Crestron-Admin-Konto, das der Server an die Agents gibt.

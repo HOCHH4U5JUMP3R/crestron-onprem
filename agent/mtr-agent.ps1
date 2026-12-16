@@ -148,8 +148,10 @@ function Find-CrestronDevices([int]$TimeoutMs = 3000) {
 
   $ownIps = @()
   $sockets = @()
+  # Auch 169.254.x.x: Das Touchpanel haengt oft direkt am PoE-Port des PCs, ein eigenes
+  # Netz nur zwischen PC und Panel, das ohne DHCP eine Link-Local-Adresse bekommt.
   $addresses = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
-    $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*'
+    $_.IPAddress -notlike '127.*' -and $_.AddressState -eq 'Preferred'
   }
   foreach ($a in $addresses) {
     $ownIps += $a.IPAddress

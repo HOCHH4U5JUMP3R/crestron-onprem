@@ -250,3 +250,20 @@ def test_meeting_from_teams_call_state_and_mtr_hardware(logged_in):
            "call_events": [{"ts": "2026-12-16T15:20:00+01:00", "state": "InACall"}]})
     r = next(x for x in c.get("/api/overview").json() if x["id"] == room["id"])
     assert r["in_meeting"] is True
+
+
+def test_overview_cells(logged_in):
+    c = logged_in
+    room = _room(c)
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    c.post("/api/devices", json={"name": "Panel", "kind": "cresnext", "model": "TS-1080-UC-B", "room_id": room["id"]})
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    c.post("/api/agent/report", headers={"X-Agent-Token": token}, json={
+        "mtr_app_running": True, "uptime_seconds": 60, "expected_displays": 2, "expect_audio_video": True, "displays": [],
+        "mtr_hardware": {"Camera": "Healthy", "Conference Microphone": "Healthy", "Conference Speaker": "Unhealthy"}})
+    r = next(x for x in c.get("/api/overview").json() if x["id"] == room["id"])
+    cells = r["cells"]
+    assert cells["camera"]["state"] == "online" and cells["speaker"]["state"] == "warning"
+    assert cells["displays"] == {"state": "warning", "text": "0 von 2 erkannt", "device_id": pc["id"]}
+    assert cells["airmedia"]["state"] == "none" and cells["touchpanel"]["device_id"] is not None
+    assert "Lautsprecher nicht verfügbar" in r["status_reason"]

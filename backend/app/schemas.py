@@ -96,6 +96,13 @@ class EventOut(BaseModel):
     data: dict
 
 
+class RoomCell(BaseModel):
+    """Eine Ampel in der Raumtabelle. state: online | warning | offline | unknown | none (nicht vorhanden)."""
+    state: str = "none"
+    text: str = ""
+    device_id: int | None = None
+
+
 class RoomOverview(BaseModel):
     id: int
     name: str
@@ -107,6 +114,9 @@ class RoomOverview(BaseModel):
     # vom Agent des Teams-Rooms-PCs im Raum (None = kein PC mit Agent)
     pc_uptime_seconds: int | None = None
     pc_disk_free_gb: float | None = None
+    status_reason: str = ""
+    # Ampeln je Bereich: pc, touchpanel, airmedia, camera, microphone, speaker, displays
+    cells: dict[str, RoomCell] = {}
 
 
 class AgentPeripheral(BaseModel):

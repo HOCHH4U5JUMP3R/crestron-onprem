@@ -119,7 +119,8 @@ Einstellungen stehen in `C:\ProgramData\CrestronOnPrem\agent-config.json` und we
 | `ServerUrl` | Adresse des Win11-Rechners mit dem Server, am besten sein DNS-Name |
 | `Token` | Agent-Schlüssel aus dem Webinterface |
 | `ExpectedPeripherals` | Namensteile, die im Windows-Gerätenamen eines angeschlossenen Geräts vorkommen müssen; fehlt eines, meldet der Agent `MISSING`. Vorerst leer lassen, siehe unten |
-| `ExpectedDisplays` | erwartete Anzahl Displays (Standard 2); `0` schaltet die Prüfung ab, z. B. für Tests am Arbeitsplatz |
+| `ExpectAudioVideo` | `true` (Standard): Warnung „Kamera/Mikrofon/Lautsprecher nicht verfügbar“, wenn Windows keins davon findet. Gezählt werden USB-Kameras und Audiogeräte ohne HDMI-Ausgänge. Abschalten mit `install-agent.ps1 -NoAudioVideoCheck` |
+| `ExpectedDisplays` | erwartete Anzahl Displays (Standard 2), virtuelle Bildschirme wie „CrestVirtual“ zählen nicht; `0` schaltet die Prüfung ab, z. B. für Tests am Arbeitsplatz |
 
 **Achtung bei `ExpectedPeripherals`:** Die Crestron-Treiber legen virtuelle Geräte wie „Crestron UC-SB2-CAM Device“
 oder „Crestron TSWx80 Device“ an (Kennung `ROOT\HIDCLASS\…`). Sie sind immer da, auch ohne angeschlossene Hardware,

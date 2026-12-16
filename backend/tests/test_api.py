@@ -196,3 +196,20 @@ def test_discovery_without_mac_creates_no_duplicates_and_skips_pcs(logged_in):
                                           "crestron_devices": [other_pc, known_pc, am]}, headers=h)
     cres = [d for d in c.get("/api/devices").json() if d["kind"] == "cresnext"]
     assert [d["hostname"] for d in cres] == ["AM-3200-FLUR"]
+
+
+def test_agent_reports_missing_camera_microphone_speaker(logged_in):
+    c = logged_in
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc"}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    h = {"X-Agent-Token": token}
+    body = {"mtr_app_running": True, "expect_audio_video": True,
+            "cameras": [], "microphones": [], "speakers": ["Lautsprecher (UC-SB1-CAM)"]}
+    c.post("/api/agent/report", json=body, headers=h)
+    d = c.get(f"/api/devices/{pc['id']}").json()
+    assert d["status"] == "warning"
+    assert "Kamera nicht verfügbar" in d["status_reason"] and "Mikrofon nicht verfügbar" in d["status_reason"]
+    assert "Lautsprecher" not in d["status_reason"]
+    # aelterer Agent ohne die Felder: keine Warnung
+    c.post("/api/agent/report", json={"mtr_app_running": True}, headers=h)
+    assert c.get(f"/api/devices/{pc['id']}").json()["status"] == "online"

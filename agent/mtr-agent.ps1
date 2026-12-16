@@ -104,7 +104,10 @@ Try-Get {
   }
 } | Out-Null
 $displays = @(Try-Get {
-  Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object {
+  # Virtuelle Bildschirme (z. B. "CrestVirtual" der Crestron-Software) zaehlen nicht als Display
+  Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | Where-Object {
+    (ConvertFrom-EdidString $_.UserFriendlyName) -notmatch 'Virtual'
+  } | ForEach-Object {
     [pscustomobject]@{
       manufacturer = ConvertFrom-EdidString $_.ManufacturerName
       model        = ConvertFrom-EdidString $_.UserFriendlyName
@@ -115,6 +118,23 @@ $displays = @(Try-Get {
   }
 } @())
 $expectedDisplays = if ($config.ExpectedDisplays) { [int]$config.ExpectedDisplays } else { $null }
+
+# --- Kamera, Mikrofon, Lautsprecher ---
+# Was Windows gerade als vorhanden und funktionsfaehig kennt. Kameras nur per USB (die "Intel AVStream
+# Camera" des PCs ist keine echte Kamera), Audio ohne HDMI-/Display-Ausgaenge.
+# Audio-Endpunkte: {0.0.0.…} = Wiedergabe (Lautsprecher), {0.0.1.…} = Aufnahme (Mikrofon).
+$cameras = @(Try-Get {
+  Get-PnpDevice -PresentOnly -Class Camera, Image -ErrorAction SilentlyContinue |
+    Where-Object { $_.Status -eq 'OK' -and $_.InstanceId -like 'USB\*' } | ForEach-Object { $_.FriendlyName }
+} @())
+$audio = @(Try-Get {
+  Get-PnpDevice -PresentOnly -Class AudioEndpoint -ErrorAction SilentlyContinue | Where-Object {
+    $_.Status -eq 'OK' -and $_.FriendlyName -notmatch 'HDMI|Display Audio|SPDIF|S/PDIF|NVIDIA|Intel\(R\) Display'
+  }
+} @())
+$microphones = @($audio | Where-Object { $_.InstanceId -match '\{0\.0\.1\.' } | ForEach-Object { $_.FriendlyName })
+$speakers    = @($audio | Where-Object { $_.InstanceId -match '\{0\.0\.0\.' } | ForEach-Object { $_.FriendlyName })
+$expectAudioVideo = if ($null -ne $config.ExpectAudioVideo) { [bool]$config.ExpectAudioVideo } else { $true }
 
 # --- Crestron-Geraete im Netz des Raums (Touchpanel, AirMedia) ---
 # Der Agent steht im selben Subnetz wie die Geraete seines Raums. Er findet sie per Crestron-
@@ -347,6 +367,10 @@ $report = [ordered]@{
   peripherals     = @($peripherals)
   displays        = @($displays)
   expected_displays = $expectedDisplays
+  cameras         = @($cameras)
+  microphones     = @($microphones)
+  speakers        = @($speakers)
+  expect_audio_video = $expectAudioVideo
   crestron_discovery_ran = $crestronRan
   crestron_devices = @($crestronDevices)
   errors          = @($errors)

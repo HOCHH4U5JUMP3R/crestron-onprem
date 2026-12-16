@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import select
@@ -30,6 +30,8 @@ class Target:
     password: str
     mdc_id: int
     last_seen: object
+    # Geraete, die der Agent eines Teams-Rooms-PCs im Raum abfragt (Zeitpunkt der letzten Meldung)
+    agent_report_at: str = ""
 
 
 @dataclass
@@ -46,8 +48,22 @@ def _load(device_id: int | None = None) -> list[Target]:
         q = select(Device).where(Device.kind != DeviceKind.manual)
         if device_id is not None:
             q = q.where(Device.id == device_id)
-        return [Target(d.id, d.kind, d.ip, d.username, decrypt(d.password_enc), d.mdc_id, d.last_seen)
+        return [Target(d.id, d.kind, d.ip, d.username, decrypt(d.password_enc), d.mdc_id, d.last_seen,
+                       str((d.details or {}).get("agent_report_at") or ""))
                 for d in db.scalars(q)]
+
+
+def _fresh(ts) -> bool:
+    if isinstance(ts, str):
+        try:
+            ts = datetime.fromisoformat(ts)
+        except ValueError:
+            return False
+    if ts is None:
+        return False
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return utcnow() - ts < timedelta(seconds=settings.agent_timeout)
 
 
 async def _reachable(ip: str, ports: tuple[int, ...]) -> bool:
@@ -75,6 +91,12 @@ async def probe(t: Target) -> Result:
         return Result(DeviceStatus.online, "", {"model": info.model, "serial": info.serial,
                                                 "firmware": info.firmware}, details)
 
+    if t.kind == DeviceKind.cresnext and t.agent_report_at:
+        # Wird vom Agent im Raum abgefragt; der Server erreicht das Geraet evtl. gar nicht.
+        if _fresh(t.agent_report_at):
+            return Result(None)
+        return Result(DeviceStatus.unknown, "Der Agent im Raum meldet sich nicht")
+
     if t.kind == DeviceKind.cresnext:
         if not t.username:
             ok = await _reachable(t.ip, (443,))
@@ -92,11 +114,7 @@ async def probe(t: Target) -> Result:
 
     if t.kind == DeviceKind.mtr_pc:
         # Der Zustand kommt vom Agent. Hier wird nur geprueft, ob der Agent sich noch meldet.
-        last = t.last_seen
-        if last is not None and last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
-        fresh = last is not None and utcnow() - last < timedelta(seconds=settings.agent_timeout)
-        if fresh:
+        if _fresh(t.last_seen):
             return Result(None)
         reachable = await _reachable(t.ip, ()) if t.ip else False
         return Result(DeviceStatus.warning if reachable else DeviceStatus.offline,

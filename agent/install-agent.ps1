@@ -1,8 +1,9 @@
 <#
 .SYNOPSIS
-  Installiert den Agent auf einem Teams-Rooms-PC als geplante Aufgabe (jede Minute, Konto SYSTEM).
+  Installiert den Agent auf einem Teams-Rooms-PC als geplante Aufgabe "CrestronOnPrem-Agent"
+  (jede Minute, Konto SYSTEM). Erneutes Ausfuehren aktualisiert Agent, Konfiguration und Aufgabe.
   Als Administrator ausfuehren:
-    powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://10.0.0.50:8000 -Token <Schluessel>
+    powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://10.0.0.50 -Token <Schluessel>
 #>
 param(
   [Parameter(Mandatory)] [string]$ServerUrl,
@@ -13,19 +14,32 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-Copy-Item -Force (Join-Path $PSScriptRoot 'mtr-agent.ps1') $InstallDir
-@{ ServerUrl = $ServerUrl; Token = $Token; ExpectedPeripherals = $ExpectedPeripherals; ExpectedDisplays = $ExpectedDisplays } |
-  ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $InstallDir 'agent-config.json')
+$scriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
+$agentPath  = Join-Path $InstallDir 'mtr-agent.ps1'
+$configPath = Join-Path $InstallDir 'agent-config.json'
 
-# Nur SYSTEM und Administratoren duerfen den Ordner lesen (der Schluessel liegt darin)
-icacls $InstallDir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+Copy-Item -Force (Join-Path $scriptDir 'mtr-agent.ps1') $agentPath
+@{ ServerUrl = $ServerUrl; Token = $Token; ExpectedPeripherals = $ExpectedPeripherals; ExpectedDisplays = $ExpectedDisplays } |
+  ConvertTo-Json | Set-Content -Encoding UTF8 $configPath
+
+# Nur SYSTEM und Administratoren duerfen den Ordner lesen (der Schluessel liegt darin).
+# Kennungen statt Gruppennamen, damit es auch auf deutschem Windows ("Administratoren") klappt:
+# S-1-5-18 = SYSTEM, S-1-5-32-544 = Administratoren
+icacls $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  throw "icacls ist fehlgeschlagen (Exitcode $LASTEXITCODE). Der Ordner $InstallDir ist nicht geschuetzt."
+}
 
 $action  = New-ScheduledTaskAction -Execute 'powershell.exe' `
-  -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$InstallDir\mtr-agent.ps1`""
+  -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$agentPath`" -ConfigPath `"$configPath`""
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew -StartWhenAvailable
 Register-ScheduledTask -TaskName 'CrestronOnPrem-Agent' -Action $action -Trigger $trigger -Settings $settings `
   -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
 
-Write-Host "Agent installiert. Test: powershell -File `"$InstallDir\mtr-agent.ps1`" -DryRun"
+Write-Host "Agent installiert, geplante Aufgabe 'CrestronOnPrem-Agent' laeuft jede Minute."
+Write-Host "Test ohne Senden:"
+Write-Host "  powershell -ExecutionPolicy Bypass -File `"$agentPath`" -DryRun"
+Write-Host "Status der Aufgabe (LastTaskResult 0 = ok, 267009 = laeuft gerade):"
+Write-Host "  Get-ScheduledTaskInfo -TaskName 'CrestronOnPrem-Agent' | Format-List LastRunTime, LastTaskResult"

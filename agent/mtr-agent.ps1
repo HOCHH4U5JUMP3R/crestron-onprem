@@ -42,27 +42,70 @@ $mtrRunning = [bool](Get-Process -Name 'Microsoft.SkypeRoomSystem' -ErrorAction 
 $mtrVersion = Try-Get { (Get-AppxPackage -AllUsers -Name 'Microsoft.SkypeRoomSystem' | Select-Object -First 1).Version } ''
 
 # --- Meeting aktiv? ---
-# Naeherung: Mikrofon oder Kamera werden gerade von einer App benutzt (Windows-Datenschutz-Protokoll).
-# Im Testraum pruefen, ob das zuverlaessig mit laufenden Meetings uebereinstimmt.
-function Test-CapabilityInUse([string]$Capability) {
-  $roots = @("HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$Capability")
-  if (-not (Get-PSDrive -Name HKU -ErrorAction SilentlyContinue)) {
-    New-PSDrive -Name HKU -PSProvider Registry -Root HKEY_USERS | Out-Null
-  }
-  Get-ChildItem 'HKU:\' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' } | ForEach-Object {
-    $roots += "HKU:\$($_.PSChildName)\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$Capability"
-  }
-  foreach ($root in $roots) {
-    if (-not (Test-Path $root)) { continue }
-    $keys = Get-ChildItem -Path $root -Recurse -ErrorAction SilentlyContinue
-    foreach ($k in $keys) {
-      $p = Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue
-      if ($p -and $p.LastUsedTimeStart -gt 0 -and $p.LastUsedTimeStop -eq 0) { return $true }
+# Die Teams-Rooms-App protokolliert jeden Wechsel ihres Anrufstatus in TeamsUWP_*.txt, z. B.
+#   2026-12-16T15:11:36.88+01:00,INFO,[...] TeamsCallState updated to InACall
+# Werte: InACall = im Meeting/Anruf, PostCall und Idle = kein Meeting. Der Agent liest die
+# Wechsel seit seinem letzten Lauf, damit auch kurze Meetings zwischen zwei Laeufen zaehlen.
+$statePath = Join-Path (Split-Path -Parent $ConfigPath) 'agent-state.json'
+$agentState = $null
+try { $agentState = Get-Content -Raw -Path $statePath -ErrorAction Stop | ConvertFrom-Json } catch { }
+$lastCallTs = if ($agentState -and $agentState.last_call_ts) { [DateTimeOffset]::Parse($agentState.last_call_ts) } else { [DateTimeOffset]::MinValue }
+$callState = if ($agentState -and $agentState.call_state) { "$($agentState.call_state)" } else { $null }
+$callEvents = @()
+
+function Read-FileTail([string]$Path, [int]$Bytes = 4MB) {
+  $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+  try {
+    if ($fs.Length -gt $Bytes) { [void]$fs.Seek(-$Bytes, [IO.SeekOrigin]::End) }
+    (New-Object IO.StreamReader($fs)).ReadToEnd()
+  } finally { $fs.Close() }
+}
+
+try {
+  $logs = @(Get-ChildItem -Path 'C:\Users\*\AppData\Local\Packages\Microsoft.SkypeRoomSystem_8wekyb3d8bbwe\LocalState\Tracing\TeamsUWP_*.txt' -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 2)
+  [array]::Reverse($logs)   # aeltere Datei zuerst, damit die Wechsel in zeitlicher Reihenfolge kommen
+  foreach ($log in $logs) {
+    $text = Read-FileTail $log.FullName
+    foreach ($m in [regex]::Matches($text, '(?m)^(\d{4}-\d\d-\d\dT[\d:.]+[+-]\d\d:\d\d),[A-Z]+,.*?TeamsCallState updated to (\w+)')) {
+      $ts = [DateTimeOffset]::Parse($m.Groups[1].Value)
+      $state = $m.Groups[2].Value
+      if ($ts -gt $lastCallTs) {
+        $callEvents += [pscustomobject]@{ ts = $ts.ToString('o'); state = $state }
+        $lastCallTs = $ts
+        $callState = $state
+      }
     }
   }
-  return $false
+} catch {
+  $errors.Add("Anrufstatus: $($_.Exception.Message)")
 }
-$inMeeting = Try-Get { (Test-CapabilityInUse 'microphone') -or (Test-CapabilityInUse 'webcam') }
+$inMeeting = if ($callState) { $callState -eq 'InACall' } else { $null }
+if (-not $DryRun -and $callEvents.Count) {
+  try {
+    @{ last_call_ts = $lastCallTs.ToString('o'); call_state = $callState } | ConvertTo-Json |
+      Set-Content -Encoding UTF8 -Path $statePath
+  } catch { }
+}
+
+# --- Geraetezustand aus Sicht der Teams-Rooms-App ---
+# Die App prueft regelmaessig ihre Hardware und schreibt das Ergebnis ins Ereignisprotokoll
+# "Skype Room System" (OperationName HardwareCheck), z. B. "Camera status : Healthy. Conference
+# Speaker status : Unhealthy." Das ist genauer als jede eigene Geraetesuche.
+$mtrHardware = $null
+$mtrHardwareAt = $null
+try {
+  $hw = Get-WinEvent -LogName 'Skype Room System' -MaxEvents 300 -ErrorAction Stop |
+    Where-Object { $_.Message -match '"OperationName"\s*:\s*"HardwareCheck"' } | Select-Object -First 1
+  if ($hw) {
+    $desc = ($hw.Message | ConvertFrom-Json).Description
+    $mtrHardware = [ordered]@{}
+    foreach ($m in [regex]::Matches($desc, '([^.]+?) status : (\w+)')) {
+      $mtrHardware[$m.Groups[1].Value.Trim()] = $m.Groups[2].Value
+    }
+    $mtrHardwareAt = ([DateTimeOffset]$hw.TimeCreated).ToString('o')
+  }
+} catch { }
 
 # --- Neustart ausstehend? ---
 $pendingReboot = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
@@ -362,6 +405,10 @@ $report = [ordered]@{
   mtr_app_running = $mtrRunning
   mtr_app_version = "$mtrVersion"
   in_meeting      = $inMeeting
+  call_state      = $callState
+  call_events     = @($callEvents)
+  mtr_hardware    = $mtrHardware
+  mtr_hardware_at = $mtrHardwareAt
   pending_reboot  = $pendingReboot
   disk_free_gb    = if ($disk) { [math]::Round($disk.FreeSpace / 1GB, 1) } else { $null }
   peripherals     = @($peripherals)

@@ -224,3 +224,29 @@ def test_overview_shows_pc_uptime_and_disk(logged_in):
            headers={"X-Agent-Token": token})
     r = next(x for x in c.get("/api/overview").json() if x["id"] == room["id"])
     assert r["pc_uptime_seconds"] == 8010 and r["pc_disk_free_gb"] == 157.7
+
+
+def test_meeting_from_teams_call_state_and_mtr_hardware(logged_in):
+    c = logged_in
+    room = _room(c)
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    h = {"X-Agent-Token": token}
+    hw = {"Conference Microphone": "Healthy", "Conference Speaker": "Unhealthy", "Camera": "Healthy",
+          "Motion Sensor": "Unhealthy", "UniversalTouchConsole": "NotApplicable"}
+    # kurzes Meeting komplett zwischen zwei Meldungen
+    c.post("/api/agent/report", headers=h, json={
+        "mtr_app_running": True, "expect_audio_video": True, "cameras": [], "microphones": [], "speakers": [],
+        "mtr_hardware": hw, "in_meeting": False, "call_state": "Idle",
+        "call_events": [{"ts": "2026-12-16T15:11:36+01:00", "state": "InACall"},
+                        {"ts": "2026-12-16T15:14:31+01:00", "state": "PostCall"},
+                        {"ts": "2026-12-16T15:14:33+01:00", "state": "Idle"}]})
+    d = c.get(f"/api/devices/{pc['id']}").json()
+    assert d["status_reason"] == "Lautsprecher nicht verfügbar"   # Bewegungsmelder zaehlt nicht
+    evs = [e for e in c.get(f"/api/devices/{pc['id']}/events").json() if e["type"] == "usage"]
+    assert sorted(e["value"] for e in evs) == ["off", "on"]
+    # laufendes Meeting
+    c.post("/api/agent/report", headers=h, json={"in_meeting": True, "call_state": "InACall",
+           "call_events": [{"ts": "2026-12-16T15:20:00+01:00", "state": "InACall"}]})
+    r = next(x for x in c.get("/api/overview").json() if x["id"] == room["id"])
+    assert r["in_meeting"] is True

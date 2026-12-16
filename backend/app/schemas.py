@@ -141,6 +141,11 @@ class AgentCrestronDevice(BaseModel):
     paired: bool = False
 
 
+class AgentCallEvent(BaseModel):
+    ts: datetime
+    state: str
+
+
 class AgentReport(BaseModel):
     hostname: str = ""
     ip: str = ""
@@ -153,6 +158,12 @@ class AgentReport(BaseModel):
     mtr_app_running: bool | None = None
     mtr_app_version: str = ""
     in_meeting: bool | None = None
+    # Anrufstatus der Teams-Rooms-App (InACall, PostCall, Idle) und die Wechsel seit dem letzten Lauf
+    call_state: str | None = None
+    call_events: list[AgentCallEvent] = []
+    # Hardware-Pruefung der Teams-Rooms-App, z. B. {"Camera": "Healthy", "Conference Speaker": "Unhealthy"}
+    mtr_hardware: dict[str, str] | None = None
+    mtr_hardware_at: str | None = None
     pending_reboot: bool | None = None
     disk_free_gb: float | None = None
     peripherals: list[AgentPeripheral] = []

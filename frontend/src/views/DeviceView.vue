@@ -120,6 +120,17 @@ onMounted(load)
               <li v-if="!device.details.displays.length" class="muted">Kein Display erkannt.</li>
             </ul>
           </template>
+          <p v-if="device.details?.call_state">Teams-Status: {{ ({ InACall: 'im Meeting', PostCall: 'Meeting beendet', Idle: 'bereit' } as Record<string, string>)[device.details.call_state] || device.details.call_state }}</p>
+          <template v-if="device.details?.mtr_hardware">
+            <p><strong>Hardware laut Teams Rooms</strong>
+              <span class="muted" v-if="device.details.mtr_hardware_at"> (Stand {{ fmtTime(device.details.mtr_hardware_at) }})</span></p>
+            <ul>
+              <li v-for="(v, k) in device.details.mtr_hardware" :key="k">
+                <span class="dot" :class="v === 'Healthy' ? 'online' : v === 'Unhealthy' ? 'warning' : 'unknown'" />{{ k }}
+                <span class="muted">{{ v === 'Healthy' ? 'ok' : v === 'Unhealthy' ? 'nicht verfügbar' : 'nicht genutzt' }}</span>
+              </li>
+            </ul>
+          </template>
           <p v-if="device.details?.uptime_seconds != null">Läuft seit {{ formatUptime(device.details.uptime_seconds) }}
             <span v-if="device.details.pending_reboot" class="muted"> · Neustart ausstehend</span></p>
           <p v-if="device.details?.disk_free_gb != null">Freier Speicher: {{ Number(device.details.disk_free_gb).toLocaleString('de-DE', { maximumFractionDigits: 1 }) }} GB</p>

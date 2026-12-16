@@ -59,8 +59,17 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
         "microphones": body.microphones,
         "speakers": body.speakers,
         "agent_errors": body.errors,
+        "call_state": body.call_state,
+        "mtr_hardware": body.mtr_hardware,
+        "mtr_hardware_at": body.mtr_hardware_at,
     })
     device.details = details
+    # Meeting-Wechsel mit ihrem echten Zeitpunkt, damit auch kurze Meetings zwischen zwei Meldungen zaehlen
+    for ev in sorted(body.call_events, key=lambda e: e.ts):
+        if ev.state == "InACall":
+            set_usage(db, device, "in_meeting", True, ev.ts)
+        elif ev.state in ("PostCall", "Idle"):
+            set_usage(db, device, "in_meeting", False, ev.ts)
     if body.in_meeting is not None:
         set_usage(db, device, "in_meeting", body.in_meeting)
     if body.crestron_discovery_ran:
@@ -72,7 +81,13 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
     bad = [p.name for p in body.peripherals if p.status and p.status.upper() not in ("OK", "UNKNOWN")]
     if bad:
         problems.append("Peripherie mit Fehler: " + ", ".join(bad[:5]))
-    if body.expect_audio_video:
+    mtr_labels = {"Camera": "Kamera", "Conference Microphone": "Mikrofon", "Conference Speaker": "Lautsprecher"}
+    if body.mtr_hardware and body.expect_audio_video:
+        # Sicht der Teams-Rooms-App hat Vorrang vor der eigenen Geraetesuche
+        for key, label in mtr_labels.items():
+            if (body.mtr_hardware.get(key) or "").lower() == "unhealthy":
+                problems.append(f"{label} nicht verfügbar")
+    elif body.expect_audio_video:
         for found, label in ((body.cameras, "Kamera"), (body.microphones, "Mikrofon"),
                              (body.speakers, "Lautsprecher")):
             if found is not None and not found:

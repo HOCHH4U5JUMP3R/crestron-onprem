@@ -14,7 +14,17 @@ export interface DeviceEvent { id: number; ts: string; type: string; key: string
 export interface RoomOverview {
   id: number; name: string; path: string; status: Status; device_count: number; offline_count: number; in_meeting: boolean
   pc_uptime_seconds: number | null; pc_disk_free_gb: number | null
+  status_reason: string
+  cells: Record<string, RoomCell>
 }
+export type CellState = Status | 'none'
+export interface RoomCell { state: CellState; text: string; device_id: number | null }
+/** Spalten der Raumtabelle in Anzeige-Reihenfolge */
+export const roomColumns: { key: string; label: string }[] = [
+  { key: 'pc', label: 'PC' }, { key: 'touchpanel', label: 'Touchpanel' }, { key: 'airmedia', label: 'AirMedia' },
+  { key: 'camera', label: 'Kamera' }, { key: 'microphone', label: 'Mikrofon' }, { key: 'speaker', label: 'Lautsprecher' },
+  { key: 'displays', label: 'Displays' },
+]
 /** Laufzeit lesbar: "3 T 4 h", "5 h 12 min", "8 min" */
 export function formatUptime(seconds: number | null | undefined): string {
   if (seconds == null) return '–'

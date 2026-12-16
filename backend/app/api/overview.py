@@ -8,10 +8,72 @@ from sqlalchemy.orm import Session
 from ..auth import current_user
 from ..db import get_db
 from ..models import Device, DeviceEvent, DeviceStatus, DeviceKind
-from ..schemas import RoomOverview
+from ..schemas import RoomCell, RoomOverview
 from ..services import location_path, rooms, worst_status
 
 router = APIRouter(prefix="/api", tags=["Uebersicht"], dependencies=[Depends(current_user)])
+
+
+TOUCH_MODELS = ("TS-", "TSW-", "CCS-UC")
+MTR_HW = {"camera": "Camera", "microphone": "Conference Microphone", "speaker": "Conference Speaker"}
+HW_LABELS = {"camera": "Kamera", "microphone": "Mikrofon", "speaker": "Lautsprecher"}
+
+
+def _device_cell(devs: list[Device]) -> RoomCell:
+    if not devs:
+        return RoomCell()
+    worst = worst_status(devs)
+    d = next(x for x in devs if x.status == worst)
+    text = d.status_reason or ", ".join(x.model or x.name for x in devs)
+    return RoomCell(state=worst.value, text=text, device_id=d.id)
+
+
+def _hw_cell(pc: Device | None, key: str) -> RoomCell:
+    if pc is None:
+        return RoomCell()
+    det = pc.details or {}
+    hw = det.get("mtr_hardware") or {}
+    value = (hw.get(MTR_HW[key]) or "").lower()
+    if value == "healthy":
+        return RoomCell(state="online", text=f"{HW_LABELS[key]} ok", device_id=pc.id)
+    if value == "unhealthy":
+        return RoomCell(state="warning", text=f"{HW_LABELS[key]} nicht verfügbar", device_id=pc.id)
+    found = det.get({"camera": "cameras", "microphone": "microphones", "speaker": "speakers"}[key])
+    if found:
+        return RoomCell(state="online", text=", ".join(found), device_id=pc.id)
+    if found == []:
+        return RoomCell(state="warning", text=f"{HW_LABELS[key]} nicht verfügbar", device_id=pc.id)
+    return RoomCell(state="unknown", text="Keine Angabe vom Agent", device_id=pc.id)
+
+
+def _display_cell(pc: Device | None) -> RoomCell:
+    if pc is None:
+        return RoomCell()
+    det = pc.details or {}
+    shown = [d for d in (det.get("displays") or []) if d.get("active") is not False]
+    expected = det.get("expected_displays")
+    if not expected:
+        return RoomCell(state="online" if shown else "none", text=f"{len(shown)} erkannt", device_id=pc.id)
+    state = "online" if len(shown) >= expected else "warning"
+    return RoomCell(state=state, text=f"{len(shown)} von {expected} erkannt", device_id=pc.id)
+
+
+# Gruende, die eine eigene Spalte haben und deshalb den PC-Punkt nicht gelb machen
+_OWN_COLUMN = ("Kamera ", "Mikrofon ", "Lautsprecher ", "Nur ")
+
+
+def _pc_cell(pcs: list[Device]) -> RoomCell:
+    if not pcs:
+        return RoomCell()
+    pc = pcs[0]
+    if pc.status in (DeviceStatus.offline, DeviceStatus.unknown):
+        return RoomCell(state=pc.status.value, text=pc.status_reason or "Keine Meldung", device_id=pc.id)
+    own = [r for r in (pc.status_reason or "").split("; ") if r and not r.startswith(_OWN_COLUMN)]
+    if own:
+        return RoomCell(state="warning", text="; ".join(own), device_id=pc.id)
+    det = pc.details or {}
+    text = "Teams Rooms läuft" if det.get("mtr_app_running") else "ok"
+    return RoomCell(state="online", text=text, device_id=pc.id)
 
 
 @router.get("/overview", response_model=list[RoomOverview])
@@ -19,15 +81,32 @@ def overview(db: Session = Depends(get_db)):
     result = []
     for room in rooms(db):
         devs = list(room.devices)
-        pc = next((d for d in devs if d.kind == DeviceKind.mtr_pc and (d.details or {}).get("uptime_seconds") is not None), None)
+        pcs = [d for d in devs if d.kind == DeviceKind.mtr_pc]
+        pc = next((d for d in pcs if (d.details or {}).get("uptime_seconds") is not None), pcs[0] if pcs else None)
         pcd = (pc.details or {}) if pc else {}
+        cres = [d for d in devs if d.kind == DeviceKind.cresnext]
+        touch = [d for d in cres if (d.model or "").upper().startswith(TOUCH_MODELS)]
+        airmedia = [d for d in cres if (d.model or "").upper().startswith("AM-") and d not in touch]
+        status = worst_status(devs)
+        reasons = [f"{d.name}: {d.status_reason}" for d in devs if d.status != DeviceStatus.online and d.status_reason]
+        cells = {
+            "pc": _pc_cell([pc] if pc else []),
+            "touchpanel": _device_cell(touch),
+            "airmedia": _device_cell(airmedia),
+            "camera": _hw_cell(pc, "camera"),
+            "microphone": _hw_cell(pc, "microphone"),
+            "speaker": _hw_cell(pc, "speaker"),
+            "displays": _display_cell(pc),
+        }
         result.append(RoomOverview(
-            id=room.id, name=room.name, path=location_path(room), status=worst_status(devs),
+            id=room.id, name=room.name, path=location_path(room), status=status,
             device_count=len(devs),
             offline_count=sum(1 for d in devs if d.status == DeviceStatus.offline),
             in_meeting=any((d.details or {}).get("in_meeting") for d in devs),
             pc_uptime_seconds=pcd.get("uptime_seconds"),
             pc_disk_free_gb=pcd.get("disk_free_gb"),
+            status_reason="; ".join(reasons),
+            cells=cells,
         ))
     return result
 

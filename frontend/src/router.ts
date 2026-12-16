@@ -7,6 +7,7 @@ import DeviceView from './views/DeviceView.vue'
 import InventoryView from './views/InventoryView.vue'
 import AnalyticsView from './views/AnalyticsView.vue'
 import UsersView from './views/UsersView.vue'
+import RoomView from './views/RoomView.vue'
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -15,6 +16,7 @@ export const router = createRouter({
     { path: '/login', component: LoginView, meta: { public: true } },
     { path: '/overview', component: OverviewView },
     { path: '/rooms', component: RoomsView },
+    { path: '/room/:id', component: RoomView, props: true },
     { path: '/devices', component: DevicesView },
     { path: '/devices/:id', component: DeviceView, props: true },
     { path: '/inventory', component: InventoryView },

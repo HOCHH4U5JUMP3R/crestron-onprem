@@ -39,3 +39,18 @@ button.link { background: none; border: none; color: var(--accent); padding: 0; 
 .tree > ul { padding-left: 0; }
 .tree li { margin: 4px 0; }
 code { background: #eef1f5; padding: 1px 4px; border-radius: 4px; word-break: break-all; }
+
+.pill { display: inline-flex; align-items: center; padding: 2px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
+.dot.meeting { background: #3b6fd8; }
+.dot.big { width: 14px; height: 14px; margin: 0; }
+table.rooms td.cell, table.rooms th.cell { text-align: center; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: #f5f8fc; }
+.reason { color: var(--warn); font-size: 12px; margin-top: 2px; max-width: 360px; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #3b6fd8; color: #fff; font-size: 12px; font-weight: 600; }
+.nowrap { white-space: nowrap; }
+td.warn { color: var(--warn); font-weight: 600; }
+.cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin: 12px 0; }
+.cells .card { padding: 10px 12px; }
+label.inline { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+label.inline input { width: auto; margin: 0; }

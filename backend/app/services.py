@@ -1,6 +1,8 @@
 """Gemeinsame Logik fuer Collector, Agent-Empfang und API."""
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -65,9 +67,24 @@ def _find_crestron_device(db: Session, mac: str, serial: str, hostname: str, roo
                 return d
     if hostname:
         for d in candidates:
-            if d.room_id == room_id and d.hostname and d.hostname.lower() == hostname.lower():
+            if d.room_id in (room_id, None) and d.hostname and d.hostname.lower() == hostname.lower():
                 return d
     return None
+
+
+# Crestron-PCs (CCC, UC-Engine) antworten ebenfalls auf die Autodiscovery. Sie melden sich ueber
+# ihren eigenen Agent und gehoeren nicht als CresNext-Geraet in die Liste.
+_PC_MODEL = re.compile(r"^(CCC-|UC-ENGINE|UC-C\d|UC-B\d|UC-M\d)", re.IGNORECASE)
+
+
+def _is_crestron_pc(db: Session, item) -> bool:
+    if _PC_MODEL.match((item.model or "").strip()) or _PC_MODEL.match((item.discovery or "").strip()):
+        return True
+    host = (item.hostname or "").strip().lower()
+    if not host:
+        return False
+    pcs = db.scalars(select(Device.hostname).where(Device.kind == DeviceKind.mtr_pc))
+    return any(h and h.lower() == host for h in pcs)
 
 
 def room_crestron_macs(db: Session, room_id: int | None) -> list[str]:
@@ -93,6 +110,8 @@ def apply_agent_crestron(db: Session, pc: Device, items: list) -> None:
     now = utcnow().isoformat()
     seen: set[int] = set()
     for item in items:
+        if _is_crestron_pc(db, item):
+            continue
         mac = normalize_mac(item.mac)
         device = _find_crestron_device(db, mac, item.serial.strip(), item.hostname.strip(), pc.room_id)
         if device is None:

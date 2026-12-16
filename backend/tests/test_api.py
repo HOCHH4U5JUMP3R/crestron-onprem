@@ -179,3 +179,20 @@ def test_collector_leaves_agent_managed_devices_alone():
                  (utcnow() - timedelta(hours=1)).isoformat())
     r = asyncio.run(probe(old))
     assert r.status == DeviceStatus.unknown
+
+
+def test_discovery_without_mac_creates_no_duplicates_and_skips_pcs(logged_in):
+    c = logged_in
+    room = _room(c)
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    h = {"X-Agent-Token": token}
+    other_pc = {"ip": "10.7.154.9", "hostname": "A-AS1000102", "model": "CCC-110-T", "discovery": "CCC-110-T [v1.0]"}
+    known_pc = {"ip": "10.7.154.8", "hostname": "MTR-ANDERER"}
+    c.post("/api/devices", json={"name": "Anderer PC", "kind": "mtr_pc", "hostname": "mtr-anderer"})
+    am = {"ip": "10.7.154.30", "hostname": "AM-3200-FLUR", "model": "AM-3200-WF"}
+    for _ in range(3):
+        c.post("/api/agent/report", json={"crestron_discovery_ran": True,
+                                          "crestron_devices": [other_pc, known_pc, am]}, headers=h)
+    cres = [d for d in c.get("/api/devices").json() if d["kind"] == "cresnext"]
+    assert [d["hostname"] for d in cres] == ["AM-3200-FLUR"]

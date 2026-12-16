@@ -21,6 +21,9 @@ class Settings:
         self.cresnext_verify_tls = _bool("CRESNEXT_VERIFY_TLS", False)
         # Einheitliches Admin-Konto der Crestron-Geraete. Der Agent in jedem Raum holt es sich
         # vom Server und fragt damit Touchpanel und AirMedia im eigenen Netz ab.
+        # Gemeinsamer Registrierungsschluessel: Agents melden sich damit selbst an und
+        # bekommen einen eigenen Schluessel. Leer = Registrierung abgeschaltet.
+        self.agent_enroll_key = os.environ.get("AGENT_ENROLL_KEY", "")
         self.crestron_username = os.environ.get("CRESTRON_USERNAME", "")
         self.crestron_password = os.environ.get("CRESTRON_PASSWORD", "")
         # Ein Teams-Rooms-PC gilt als offline, wenn der Agent so lange nichts gemeldet hat.

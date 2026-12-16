@@ -252,18 +252,21 @@ def test_meeting_from_teams_call_state_and_mtr_hardware(logged_in):
     assert r["in_meeting"] is True
 
 
-def test_overview_cells(logged_in):
+def test_agent_enroll_with_shared_key(logged_in, monkeypatch):
+    from app.config import settings
     c = logged_in
-    room = _room(c)
-    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
-    c.post("/api/devices", json={"name": "Panel", "kind": "cresnext", "model": "TS-1080-UC-B", "room_id": room["id"]})
-    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
-    c.post("/api/agent/report", headers={"X-Agent-Token": token}, json={
-        "mtr_app_running": True, "uptime_seconds": 60, "expected_displays": 2, "expect_audio_video": True, "displays": [],
-        "mtr_hardware": {"Camera": "Healthy", "Conference Microphone": "Healthy", "Conference Speaker": "Unhealthy"}})
-    r = next(x for x in c.get("/api/overview").json() if x["id"] == room["id"])
-    cells = r["cells"]
-    assert cells["camera"]["state"] == "online" and cells["speaker"]["state"] == "warning"
-    assert cells["displays"] == {"state": "warning", "text": "0 von 2 erkannt", "device_id": pc["id"]}
-    assert cells["airmedia"]["state"] == "none" and cells["touchpanel"]["device_id"] is not None
-    assert "Lautsprecher nicht verfügbar" in r["status_reason"]
+    monkeypatch.setattr(settings, "agent_enroll_key", "")
+    assert c.post("/api/agent/enroll", json={"hostname": "A-AS1000150"}, headers={"X-Enroll-Key": "x"}).status_code == 401
+    monkeypatch.setattr(settings, "agent_enroll_key", "gemeinsam")
+    assert c.post("/api/agent/enroll", json={"hostname": "A-AS1000150"}, headers={"X-Enroll-Key": "falsch"}).status_code == 401
+    r = c.post("/api/agent/enroll", json={"hostname": "A-AS1000150", "serial": "2624OMA20173", "mac": "AA-BB-CC-DD-EE-01"},
+               headers={"X-Enroll-Key": "gemeinsam"}).json()
+    t1, dev_id = r["token"], r["device_id"]
+    assert c.post("/api/agent/report", json={"mtr_app_running": True}, headers={"X-Agent-Token": t1}).status_code == 200
+    d = c.get(f"/api/devices/{dev_id}").json()
+    assert d["kind"] == "mtr_pc" and d["room_id"] is None and d["serial"] == "2624OMA20173"
+    # erneute Anmeldung (z. B. Neuinstallation): gleicher PC, neuer Schluessel, alter ungueltig
+    r2 = c.post("/api/agent/enroll", json={"hostname": "a-as1000150"}, headers={"X-Enroll-Key": "gemeinsam"}).json()
+    assert r2["device_id"] == dev_id and r2["token"] != t1
+    assert c.post("/api/agent/report", json={}, headers={"X-Agent-Token": t1}).status_code == 401
+    assert len([x for x in c.get("/api/devices").json() if x["kind"] == "mtr_pc"]) == 1

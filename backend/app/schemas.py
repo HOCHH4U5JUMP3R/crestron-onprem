@@ -151,6 +151,13 @@ class AgentCrestronDevice(BaseModel):
     paired: bool = False
 
 
+class AgentEnroll(BaseModel):
+    hostname: str = Field(min_length=1, max_length=128)
+    serial: str = ""
+    mac: str = ""
+    model: str = ""
+
+
 class AgentCallEvent(BaseModel):
     ts: datetime
     state: str

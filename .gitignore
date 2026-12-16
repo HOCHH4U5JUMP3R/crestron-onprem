@@ -6,3 +6,7 @@ node_modules/
 frontend/dist/
 .pytest_cache/
 *.db
+certs/*.crt
+certs/*.key
+certs/*.pem
+backup.log

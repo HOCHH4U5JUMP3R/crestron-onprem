@@ -29,6 +29,8 @@ function Try-Get([scriptblock]$Block, $Default = $null) {
 }
 
 $config = Get-Content -Raw -Path $ConfigPath | ConvertFrom-Json
+# HTTPS zum Server: Windows PowerShell 5.1 bietet TLS 1.2 nicht immer von selbst an
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 function Save-Config {
   $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -Path $ConfigPath

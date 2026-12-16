@@ -147,8 +147,13 @@ Liegen mehrere Räume im selben Subnetz, findet jeder Agent auch die Geräte der
   von Hand einem Raum zugeordnet. Danach bleiben sie zugeordnet, auch wenn sich die IP ändert.
 - Per API fragt ein Agent nur die Geräte seines eigenen Raums ab. Findet er eines davon nicht mehr, gilt es als offline.
 
-Ob ein Meeting läuft, erkennt der Agent daran, dass Mikrofon oder Kamera gerade benutzt werden.
-Das ist eine Näherung und wird im Testraum geprüft.
+Ob ein Meeting läuft, liest der Agent aus dem Protokoll der Teams-Rooms-App
+(`TeamsUWP_*.txt` unter `C:\Users\Skype\AppData\Local\Packages\Microsoft.SkypeRoomSystem_8wekyb3d8bbwe\LocalState\Tracing`):
+Die App schreibt jeden Wechsel als `TeamsCallState updated to InACall` bzw. `PostCall`/`Idle`. Der Agent meldet alle
+Wechsel seit seinem letzten Lauf mit Uhrzeit, damit auch kurze Meetings in die Auswertung eingehen.
+
+Kamera, Mikrofon und Lautsprecher bewertet der Server nach der Hardware-Prüfung der Teams-Rooms-App
+(Ereignisprotokoll „Skype Room System“, `HardwareCheck`). Gibt es die nicht, zählt der Agent selbst die Geräte in Windows.
 
 ## Testraum: was zu prüfen ist
 

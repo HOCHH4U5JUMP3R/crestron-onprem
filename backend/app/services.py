@@ -37,12 +37,15 @@ def update_inventory(db: Session, device: Device, values: dict) -> None:
             setattr(device, field, new[:128])
 
 
-def set_usage(db: Session, device: Device, key: str, active: bool) -> None:
-    """Speichert Nutzungswechsel (z. B. Meeting beginnt/endet) als Ereignis."""
+def set_usage(db: Session, device: Device, key: str, active: bool, ts=None) -> None:
+    """Speichert Nutzungswechsel (z. B. Meeting beginnt/endet) als Ereignis, optional mit Zeitpunkt."""
     details = dict(device.details or {})
     previous = details.get(key)
     if previous != active:
-        db.add(DeviceEvent(device_id=device.id, type="usage", key=key, value="on" if active else "off"))
+        event = DeviceEvent(device_id=device.id, type="usage", key=key, value="on" if active else "off")
+        if ts is not None:
+            event.ts = ts
+        db.add(event)
     details[key] = active
     device.details = details
 

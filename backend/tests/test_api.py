@@ -213,3 +213,14 @@ def test_agent_reports_missing_camera_microphone_speaker(logged_in):
     # aelterer Agent ohne die Felder: keine Warnung
     c.post("/api/agent/report", json={"mtr_app_running": True}, headers=h)
     assert c.get(f"/api/devices/{pc['id']}").json()["status"] == "online"
+
+
+def test_overview_shows_pc_uptime_and_disk(logged_in):
+    c = logged_in
+    room = _room(c)
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    c.post("/api/agent/report", json={"uptime_seconds": 8010, "disk_free_gb": 157.7},
+           headers={"X-Agent-Token": token})
+    r = next(x for x in c.get("/api/overview").json() if x["id"] == room["id"])
+    assert r["pc_uptime_seconds"] == 8010 and r["pc_disk_free_gb"] == 157.7

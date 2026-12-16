@@ -104,6 +104,9 @@ class RoomOverview(BaseModel):
     device_count: int
     offline_count: int
     in_meeting: bool
+    # vom Agent des Teams-Rooms-PCs im Raum (None = kein PC mit Agent)
+    pc_uptime_seconds: int | None = None
+    pc_disk_free_gb: float | None = None
 
 
 class AgentPeripheral(BaseModel):

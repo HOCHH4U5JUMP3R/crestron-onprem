@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import DeviceForm from '../components/DeviceForm.vue'
-import { api, deviceKindLabels, fmtTime, locationPath, statusLabels, type Device, type DeviceEvent, type Location } from '../api'
+import { api, deviceKindLabels, fmtTime, formatUptime, locationPath, statusLabels, type Device, type DeviceEvent, type Location } from '../api'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -120,6 +120,9 @@ onMounted(load)
               <li v-if="!device.details.displays.length" class="muted">Kein Display erkannt.</li>
             </ul>
           </template>
+          <p v-if="device.details?.uptime_seconds != null">Läuft seit {{ formatUptime(device.details.uptime_seconds) }}
+            <span v-if="device.details.pending_reboot" class="muted"> · Neustart ausstehend</span></p>
+          <p v-if="device.details?.disk_free_gb != null">Freier Speicher: {{ Number(device.details.disk_free_gb).toLocaleString('de-DE', { maximumFractionDigits: 1 }) }} GB</p>
           <p class="muted" v-if="device.details?.mtr_app_version">Teams-Rooms-App {{ device.details.mtr_app_version }}</p>
         </div>
         <div v-if="device.kind === 'samsung_mdc' && device.details" class="card" style="margin-bottom: 16px">

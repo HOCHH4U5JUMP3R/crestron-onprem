@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, statusLabels, type RoomOverview } from '../api'
+import { api, formatUptime, statusLabels, type RoomOverview } from '../api'
 
 const rooms = ref<RoomOverview[]>([])
 const filter = ref('')
@@ -48,6 +48,10 @@ onUnmounted(() => window.clearInterval(timer))
       <div class="muted" style="margin-top: 6px">
         {{ r.device_count }} Geräte<span v-if="r.offline_count">, {{ r.offline_count }} offline</span>
         <span v-if="r.in_meeting"> · Meeting läuft</span>
+      </div>
+      <div class="muted" v-if="r.pc_uptime_seconds != null">
+        PC läuft seit {{ formatUptime(r.pc_uptime_seconds) }}
+        <span v-if="r.pc_disk_free_gb != null"> · {{ r.pc_disk_free_gb.toLocaleString('de-DE', { maximumFractionDigits: 1 }) }} GB frei</span>
       </div>
     </RouterLink>
   </div>

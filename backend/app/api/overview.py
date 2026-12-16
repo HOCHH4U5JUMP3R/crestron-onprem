@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import current_user
 from ..db import get_db
-from ..models import Device, DeviceEvent, DeviceStatus
+from ..models import Device, DeviceEvent, DeviceStatus, DeviceKind
 from ..schemas import RoomOverview
 from ..services import location_path, rooms, worst_status
 
@@ -19,11 +19,15 @@ def overview(db: Session = Depends(get_db)):
     result = []
     for room in rooms(db):
         devs = list(room.devices)
+        pc = next((d for d in devs if d.kind == DeviceKind.mtr_pc and (d.details or {}).get("uptime_seconds") is not None), None)
+        pcd = (pc.details or {}) if pc else {}
         result.append(RoomOverview(
             id=room.id, name=room.name, path=location_path(room), status=worst_status(devs),
             device_count=len(devs),
             offline_count=sum(1 for d in devs if d.status == DeviceStatus.offline),
             in_meeting=any((d.details or {}).get("in_meeting") for d in devs),
+            pc_uptime_seconds=pcd.get("uptime_seconds"),
+            pc_disk_free_gb=pcd.get("disk_free_gb"),
         ))
     return result
 

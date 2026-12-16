@@ -13,6 +13,15 @@ export interface Device {
 export interface DeviceEvent { id: number; ts: string; type: string; key: string; value: string; data: Record<string, any> }
 export interface RoomOverview {
   id: number; name: string; path: string; status: Status; device_count: number; offline_count: number; in_meeting: boolean
+  pc_uptime_seconds: number | null; pc_disk_free_gb: number | null
+}
+/** Laufzeit lesbar: "3 T 4 h", "5 h 12 min", "8 min" */
+export function formatUptime(seconds: number | null | undefined): string {
+  if (seconds == null) return '–'
+  const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600), m = Math.floor((seconds % 3600) / 60)
+  if (d) return `${d} T ${h} h`
+  if (h) return `${h} h ${m} min`
+  return `${m} min`
 }
 export interface User { id: number; username: string }
 

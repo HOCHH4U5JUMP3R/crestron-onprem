@@ -1,0 +1,114 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import {
+  api, deviceKindLabels, fmtTime, formatUptime, roomColumns, statusLabels,
+  type Device, type DeviceEvent, type RoomOverview,
+} from '../api'
+
+const props = defineProps<{ id: string }>()
+const room = ref<RoomOverview | null>(null)
+const devices = ref<Device[]>([])
+const events = ref<DeviceEvent[]>([])
+const error = ref('')
+let timer: number | undefined
+
+const pc = computed(() => devices.value.find((d) => d.kind === 'mtr_pc' && d.details?.uptime_seconds != null)
+  ?? devices.value.find((d) => d.kind === 'mtr_pc') ?? null)
+
+async function load() {
+  try {
+    const [all, devs] = await Promise.all([api<RoomOverview[]>('/api/overview'), api<Device[]>('/api/devices')])
+    room.value = all.find((r) => r.id === Number(props.id)) ?? null
+    devices.value = devs.filter((d) => d.room_id === Number(props.id))
+    events.value = pc.value ? await api<DeviceEvent[]>(`/api/devices/${pc.value.id}/events?limit=500`) : []
+    error.value = ''
+  } catch (e: any) {
+    error.value = e.message
+  }
+}
+
+const problems = computed(() => (room.value?.status_reason || '').split('; ').filter(Boolean))
+
+/** Meetings aus den Beginn-/Ende-Ereignissen des PCs, neueste zuerst */
+const meetings = computed(() => {
+  const usage = events.value.filter((e) => e.type === 'usage' && e.key === 'in_meeting')
+    .sort((a, b) => a.ts.localeCompare(b.ts))
+  const list: { start: string; end: string | null; minutes: number | null }[] = []
+  let open: string | null = null
+  for (const e of usage) {
+    if (e.value === 'on') open = e.ts
+    else if (open) {
+      list.push({ start: open, end: e.ts, minutes: Math.max(1, Math.round((Date.parse(e.ts) - Date.parse(open)) / 60000)) })
+      open = null
+    }
+  }
+  if (open) list.push({ start: open, end: null, minutes: null })
+  return list.reverse().slice(0, 15)
+})
+
+onMounted(() => { load(); timer = window.setInterval(load, 15000) })
+onUnmounted(() => window.clearInterval(timer))
+</script>
+
+<template>
+  <p><RouterLink to="/overview">← Übersicht</RouterLink></p>
+  <p v-if="error" class="error">{{ error }}</p>
+  <template v-if="room">
+    <h1 style="margin-bottom: 4px">
+      <span class="dot" :class="room.status" />{{ room.name }}
+      <span v-if="room.in_meeting" class="tag" style="vertical-align: middle">Meeting läuft</span>
+    </h1>
+    <p class="muted">{{ room.path || '–' }} · {{ statusLabels[room.status] }}
+      <span v-if="room.pc_uptime_seconds != null"> · PC läuft seit {{ formatUptime(room.pc_uptime_seconds) }}</span>
+      <span v-if="room.pc_disk_free_gb != null"> · {{ room.pc_disk_free_gb.toLocaleString('de-DE', { maximumFractionDigits: 1 }) }} GB frei</span>
+      · <RouterLink :to="`/devices?room=${room.id}`">Geräte verwalten</RouterLink></p>
+
+    <div v-if="problems.length" class="notice">
+      <strong>Probleme</strong>
+      <ul style="margin: 4px 0 0"><li v-for="p in problems" :key="p">{{ p }}</li></ul>
+    </div>
+
+    <div class="cells">
+      <component :is="room.cells[c.key]?.device_id ? 'RouterLink' : 'div'" v-for="c in roomColumns" :key="c.key"
+        :to="room.cells[c.key]?.device_id ? `/devices/${room.cells[c.key].device_id}` : undefined"
+        class="card" style="color: inherit">
+        <div>
+          <span v-if="room.cells[c.key]?.state && room.cells[c.key].state !== 'none'" class="dot" :class="room.cells[c.key].state" />
+          <strong>{{ c.label }}</strong>
+        </div>
+        <div class="muted">{{ room.cells[c.key]?.state === 'none' || !room.cells[c.key] ? 'nicht vorhanden' : room.cells[c.key].text || '–' }}</div>
+      </component>
+    </div>
+
+    <h2>Geräte</h2>
+    <table>
+      <thead><tr><th>Gerät</th><th>Typ</th><th>Modell</th><th>IP</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr v-for="d in devices" :key="d.id">
+          <td><RouterLink :to="`/devices/${d.id}`">{{ d.name }}</RouterLink><div class="muted">{{ d.serial }}</div></td>
+          <td>{{ deviceKindLabels[d.kind] }}</td>
+          <td>{{ d.model || '–' }}</td>
+          <td>{{ d.ip || '–' }}</td>
+          <td><span class="badge" :class="d.status">{{ statusLabels[d.status] }}</span>
+            <div class="muted" v-if="d.status_reason">{{ d.status_reason }}</div></td>
+        </tr>
+        <tr v-if="!devices.length"><td colspan="5" class="muted">Diesem Raum sind noch keine Geräte zugeordnet.</td></tr>
+      </tbody>
+    </table>
+
+    <h2>Letzte Meetings</h2>
+    <table v-if="pc">
+      <thead><tr><th>Beginn</th><th>Ende</th><th>Dauer</th></tr></thead>
+      <tbody>
+        <tr v-for="m in meetings" :key="m.start">
+          <td>{{ fmtTime(m.start) }}</td>
+          <td>{{ m.end ? fmtTime(m.end) : 'läuft' }}</td>
+          <td>{{ m.minutes == null ? '–' : `${m.minutes} min` }}</td>
+        </tr>
+        <tr v-if="!meetings.length"><td colspan="3" class="muted">Noch keine Meetings erfasst.</td></tr>
+      </tbody>
+    </table>
+    <p v-else class="muted">Kein Teams-Rooms-PC mit Agent in diesem Raum.</p>
+  </template>
+  <p v-else-if="!error" class="muted">Lade …</p>
+</template>

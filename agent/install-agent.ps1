@@ -10,6 +10,8 @@ param(
   [Parameter(Mandatory)] [string]$Token,
   [string[]]$ExpectedPeripherals = @(),
   [int]$ExpectedDisplays = 2,
+  # Ohne diesen Schalter muessen Kamera, Mikrofon und Lautsprecher angeschlossen sein (sonst Warnung)
+  [switch]$NoAudioVideoCheck,
   [string]$InstallDir = 'C:\ProgramData\CrestronOnPrem'
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +22,8 @@ $configPath = Join-Path $InstallDir 'agent-config.json'
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -Force (Join-Path $scriptDir 'mtr-agent.ps1') $agentPath
-@{ ServerUrl = $ServerUrl; Token = $Token; ExpectedPeripherals = $ExpectedPeripherals; ExpectedDisplays = $ExpectedDisplays } |
+@{ ServerUrl = $ServerUrl; Token = $Token; ExpectedPeripherals = $ExpectedPeripherals; ExpectedDisplays = $ExpectedDisplays;
+   ExpectAudioVideo = (-not $NoAudioVideoCheck) } |
   ConvertTo-Json | Set-Content -Encoding UTF8 $configPath
 
 # Nur SYSTEM und Administratoren duerfen den Ordner lesen (der Schluessel liegt darin).

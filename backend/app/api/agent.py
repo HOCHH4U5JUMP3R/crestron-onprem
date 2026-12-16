@@ -55,6 +55,9 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
         "peripherals": [p.model_dump() for p in body.peripherals],
         "displays": [d.model_dump() for d in body.displays],
         "expected_displays": body.expected_displays,
+        "cameras": body.cameras,
+        "microphones": body.microphones,
+        "speakers": body.speakers,
         "agent_errors": body.errors,
     })
     device.details = details
@@ -69,6 +72,11 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
     bad = [p.name for p in body.peripherals if p.status and p.status.upper() not in ("OK", "UNKNOWN")]
     if bad:
         problems.append("Peripherie mit Fehler: " + ", ".join(bad[:5]))
+    if body.expect_audio_video:
+        for found, label in ((body.cameras, "Kamera"), (body.microphones, "Mikrofon"),
+                             (body.speakers, "Lautsprecher")):
+            if found is not None and not found:
+                problems.append(f"{label} nicht verfügbar")
     active_displays = [d for d in body.displays if d.active is not False]
     if body.expected_displays and len(active_displays) < body.expected_displays:
         problems.append(f"Nur {len(active_displays)} von {body.expected_displays} Displays erkannt")

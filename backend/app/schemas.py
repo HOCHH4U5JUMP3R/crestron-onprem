@@ -156,6 +156,11 @@ class AgentReport(BaseModel):
     # Displays, die Windows ueber HDMI erkennt (aus den EDID-Daten)
     displays: list[AgentDisplay] = []
     expected_displays: int | None = None
+    # None = aelterer Agent ohne diese Pruefung
+    cameras: list[str] | None = None
+    microphones: list[str] | None = None
+    speakers: list[str] | None = None
+    expect_audio_video: bool = False
     # Crestron-Geraete im Raum; nur auswerten, wenn der Agent die Suche wirklich ausgefuehrt hat
     crestron_discovery_ran: bool = False
     crestron_devices: list[AgentCrestronDevice] = []

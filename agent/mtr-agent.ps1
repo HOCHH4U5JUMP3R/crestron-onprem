@@ -177,6 +177,7 @@ function Find-CrestronDevices([int]$TimeoutMs = 3000) {
     }
   }
   if (-not $sockets) { throw 'Autodiscovery: kein Netzwerkanschluss zum Senden gefunden' }
+  Write-Verbose ("Autodiscovery gesendet ueber: " + (($sockets | ForEach-Object { $_.Client.LocalEndPoint.ToString() }) -join ', '))
 
   $found = @{}
   $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
@@ -200,6 +201,7 @@ function Find-CrestronDevices([int]$TimeoutMs = 3000) {
     Start-Sleep -Milliseconds 100
   }
   foreach ($udp in $sockets) { $udp.Close() }
+  Write-Verbose "Autodiscovery: $($found.Count) Antwort(en)"
   @($found.Values)
 }
 
@@ -301,8 +303,23 @@ if ($crestronRan) {
   }
 }
 
+# Eigene IP und MAC: der Netzwerkanschluss mit Standardgateway (ueber den der Server erreicht wird)
+$ownIp = ''; $ownMac = ''
+try {
+  $nic = Get-NetIPConfiguration -ErrorAction Stop | Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } |
+    Select-Object -First 1
+  if ($nic) {
+    $ownIp = "$(@($nic.IPv4Address)[0].IPAddress)"
+    $ownMac = ConvertTo-Mac "$((Get-NetAdapter -InterfaceIndex $nic.InterfaceIndex -ErrorAction Stop).MacAddress)"
+  }
+} catch {
+  $errors.Add("Netzwerkanschluss: $($_.Exception.Message)")
+}
+
 $report = [ordered]@{
   hostname        = $env:COMPUTERNAME
+  ip              = $ownIp
+  mac             = $ownMac
   manufacturer    = if ($cs) { "$($cs.Manufacturer)" } else { '' }
   model           = if ($cs) { "$($cs.Model)" } else { '' }
   serial          = if ($bios) { "$($bios.SerialNumber)" } else { '' }

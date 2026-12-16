@@ -8,7 +8,7 @@ from ..db import get_db
 from ..models import Device, DeviceStatus
 from ..schemas import AgentReport
 from ..security import hash_token
-from ..services import apply_agent_crestron, room_crestron_macs, set_status, set_usage, update_inventory
+from ..services import apply_agent_crestron, normalize_mac, room_crestron_macs, set_status, set_usage, update_inventory
 
 router = APIRouter(prefix="/api/agent", tags=["Agent"])
 
@@ -41,7 +41,9 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
 
     model = " ".join(p for p in (body.manufacturer, body.model) if p).strip()
     update_inventory(db, device, {"hostname": body.hostname, "serial": body.serial, "model": model,
-                                  "firmware": body.os_version})
+                                  "firmware": body.os_version, "mac": normalize_mac(body.mac)})
+    if body.ip:
+        device.ip = body.ip[:64]
 
     details = dict(device.details or {})
     details.update({

@@ -140,6 +140,8 @@ class AgentCrestronDevice(BaseModel):
 
 class AgentReport(BaseModel):
     hostname: str = ""
+    ip: str = ""
+    mac: str = ""
     model: str = ""
     manufacturer: str = ""
     serial: str = ""

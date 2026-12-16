@@ -116,9 +116,11 @@ def test_agent_reports_crestron_devices_in_room(logged_in, monkeypatch):
              "model": "TS-1080-UC-B", "serial": "2214NEJ01234", "api_ok": True, "paired": True}
     airmedia = {"ip": "10.7.154.21", "hostname": "AM-3200-RAUM314", "mac": "00107faabbdd",
                 "model": "AM-3200-WF"}
-    report = {"hostname": "A-AS1000150", "mtr_app_running": True, "crestron_discovery_ran": True,
-              "crestron_devices": [panel, airmedia]}
+    report = {"hostname": "A-AS1000150", "ip": "10.7.154.8", "mac": "AA-BB-CC-DD-EE-FF",
+              "mtr_app_running": True, "crestron_discovery_ran": True, "crestron_devices": [panel, airmedia]}
     assert c.post("/api/agent/report", json=report, headers=h).status_code == 200
+    me = c.get(f"/api/devices/{pc['id']}").json()
+    assert me["ip"] == "10.7.154.8" and me["mac"] == "aa:bb:cc:dd:ee:ff"
 
     devs = {d["hostname"]: d for d in c.get("/api/devices").json() if d["kind"] == "cresnext"}
     # Touchpanel ist mit dem PC verbunden -> gehoert zum Raum

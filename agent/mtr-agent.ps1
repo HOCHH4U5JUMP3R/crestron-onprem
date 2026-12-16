@@ -320,9 +320,14 @@ try {
 
 # Seriennummer vom Crestron-Typenschild steht in der Registry; im BIOS steht die des PC-Herstellers
 $serial = ''
-try {
-  $serial = "$((Get-ItemProperty -Path 'HKLM:\SOFTWARE\Crestron Electronics\ImageSettings' -Name SerialNumber -ErrorAction Stop).SerialNumber)".Trim()
-} catch { }
+foreach ($key in 'HKLM:\SOFTWARE\Crestron Electronics Inc.\ImageSettings',
+                 'HKLM:\SOFTWARE\WOW6432Node\Crestron Electronics Inc.\ImageSettings',
+                 'HKLM:\SOFTWARE\Crestron Electronics\ImageSettings') {
+  try {
+    $serial = "$((Get-ItemProperty -Path $key -Name SerialNumber -ErrorAction Stop).SerialNumber)".Trim()
+  } catch { }
+  if ($serial) { break }
+}
 if (-not $serial -and $bios) { $serial = "$($bios.SerialNumber)".Trim() }
 
 $report = [ordered]@{

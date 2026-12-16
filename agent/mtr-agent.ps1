@@ -30,6 +30,22 @@ function Try-Get([scriptblock]$Block, $Default = $null) {
 
 $config = Get-Content -Raw -Path $ConfigPath | ConvertFrom-Json
 
+function Save-Config {
+  $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -Path $ConfigPath
+}
+
+# --- Selbstanmeldung mit dem gemeinsamen Registrierungsschluessel ---
+# Hat der Agent noch keinen eigenen Schluessel, meldet er sich mit EnrollKey an. Der Server legt den PC
+# anhand des Hostnamens an (oder findet ihn wieder) und gibt einen eigenen Schluessel zurueck.
+if (-not $config.Token -and $config.EnrollKey) {
+  $enrollBody = @{ hostname = $env:COMPUTERNAME } | ConvertTo-Json
+  $enrolled = Invoke-RestMethod -Method Post -Uri "$($config.ServerUrl.TrimEnd('/'))/api/agent/enroll" `
+    -Body ([Text.Encoding]::UTF8.GetBytes($enrollBody)) -ContentType 'application/json; charset=utf-8' `
+    -Headers @{ 'X-Enroll-Key' = $config.EnrollKey } -TimeoutSec 20
+  $config | Add-Member -NotePropertyName Token -NotePropertyValue $enrolled.token -Force
+  if (-not $DryRun) { Save-Config }
+}
+
 # --- Inventar ---
 $cs   = Try-Get { Get-CimInstance Win32_ComputerSystem }
 $bios = Try-Get { Get-CimInstance Win32_BIOS }
@@ -431,5 +447,15 @@ try {
   $json | Set-Content -Encoding UTF8 -Path (Join-Path (Split-Path -Parent $ConfigPath) 'last-report.json')
 } catch { }
 
-Invoke-RestMethod -Method Post -Uri "$serverBase/api/agent/report" -Body ([Text.Encoding]::UTF8.GetBytes($json)) `
-  -ContentType 'application/json; charset=utf-8' -Headers $agentHeaders -TimeoutSec 20 | Out-Null
+try {
+  Invoke-RestMethod -Method Post -Uri "$serverBase/api/agent/report" -Body ([Text.Encoding]::UTF8.GetBytes($json)) `
+    -ContentType 'application/json; charset=utf-8' -Headers $agentHeaders -TimeoutSec 20 | Out-Null
+} catch {
+  # Schluessel ungueltig (z. B. PC im Webinterface geloescht): beim naechsten Lauf neu anmelden
+  $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
+  if ($code -eq 401 -and $config.EnrollKey) {
+    $config | Add-Member -NotePropertyName Token -NotePropertyValue '' -Force
+    Save-Config
+  }
+  throw
+}

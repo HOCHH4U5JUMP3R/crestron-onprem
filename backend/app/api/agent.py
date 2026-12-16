@@ -1,13 +1,15 @@
 """Empfang der Meldungen des PowerShell-Agents auf den Teams-Rooms-PCs."""
+import hmac
+
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import Device, DeviceStatus
-from ..schemas import AgentReport
-from ..security import hash_token
+from ..models import Device, DeviceKind, DeviceStatus
+from ..schemas import AgentEnroll, AgentReport
+from ..security import hash_token, new_agent_token
 from ..services import apply_agent_crestron, normalize_mac, room_crestron_macs, set_status, set_usage, update_inventory
 
 router = APIRouter(prefix="/api/agent", tags=["Agent"])
@@ -20,6 +22,32 @@ def _agent_device(token: str, db: Session) -> Device:
     if device is None:
         raise HTTPException(401, "Unbekannter Agent-Schluessel")
     return device
+
+
+@router.post("/enroll")
+def enroll(body: AgentEnroll, x_enroll_key: str = Header(default=""), db: Session = Depends(get_db)):
+    """Selbstanmeldung eines Agents mit dem gemeinsamen Registrierungsschluessel.
+
+    Der PC wird ueber seinen Hostnamen (sonst die Seriennummer) wiedererkannt oder neu angelegt,
+    ohne Raum. Er bekommt einen eigenen Agent-Schluessel; ein frueherer wird damit ungueltig.
+    """
+    if not settings.agent_enroll_key or not hmac.compare_digest(x_enroll_key, settings.agent_enroll_key):
+        raise HTTPException(401, "Registrierung nicht erlaubt")
+    host = body.hostname.strip()
+    pcs = list(db.scalars(select(Device).where(Device.kind == DeviceKind.mtr_pc)))
+    device = next((d for d in pcs if (d.hostname or "").lower() == host.lower()), None) \
+        or next((d for d in pcs if d.name.lower() == host.lower()), None) \
+        or next((d for d in pcs if body.serial and d.serial == body.serial.strip()), None)
+    if device is None:
+        device = Device(name=host, kind=DeviceKind.mtr_pc, hostname=host, details={})
+        db.add(device)
+        db.flush()
+    update_inventory(db, device, {"hostname": host, "serial": body.serial, "mac": normalize_mac(body.mac),
+                                  "model": body.model})
+    token = new_agent_token()
+    device.agent_token_hash = hash_token(token)
+    db.commit()
+    return {"token": token, "device_id": device.id}
 
 
 @router.get("/config")

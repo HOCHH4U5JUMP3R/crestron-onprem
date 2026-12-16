@@ -94,12 +94,21 @@ docker compose exec -T db pg_dump -U crestron crestron | gzip > /mnt/backup/cres
    **Agent-Schlüssel erzeugen**. Der Schlüssel wird nur einmal angezeigt.
 2. Den Ordner `agent/` auf den PC kopieren und in einer PowerShell als Administrator ausführen:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://<Win11-Rechner> -Token <Schlüssel>
+   powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://<Win11-Rechner> -EnrollKey <AGENT_ENROLL_KEY>
    ```
+   Mit dem gemeinsamen Registrierungsschlüssel (`AGENT_ENROLL_KEY` in `.env`) meldet sich der Agent beim ersten
+   Lauf selbst an: Der Server legt den PC mit seinem Hostnamen an (oder erkennt ihn wieder) und gibt ihm einen
+   eigenen Schlüssel. Neue PCs erscheinen unter Geräte → **Ohne Raum** und werden dort einem Raum zugeordnet.
+   Wird ein PC im Webinterface gelöscht, meldet er sich beim nächsten Lauf neu an.
+   Statt `-EnrollKey` geht weiterhin `-Token <Schlüssel>` mit einem Schlüssel, der auf der Geräteseite erzeugt wurde.
+
    Das Skript kopiert den Agent nach `C:\ProgramData\CrestronOnPrem` (nur SYSTEM und Administratoren
    dürfen den Ordner lesen, weil der Schlüssel darin liegt) und richtet die geplante Aufgabe
    **CrestronOnPrem-Agent** ein. Sie startet den Agent jede Minute unter dem Konto SYSTEM; zu sehen in
    der Aufgabenplanung (`taskschd.msc`). Erneutes Ausführen aktualisiert Agent, Konfiguration und Aufgabe.
+
+   **Rollout auf viele PCs:** Den Ordner `agent/` auf eine Freigabe legen und den obigen Befehl per
+   Softwareverteilung oder als Startskript per Gruppenrichtlinie (läuft als SYSTEM) ausführen lassen.
 3. Test ohne Senden:
    ```powershell
    powershell -ExecutionPolicy Bypass -File C:\ProgramData\CrestronOnPrem\mtr-agent.ps1 -DryRun

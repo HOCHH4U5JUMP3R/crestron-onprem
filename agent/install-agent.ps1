@@ -2,12 +2,15 @@
 .SYNOPSIS
   Installiert den Agent auf einem Teams-Rooms-PC als geplante Aufgabe "CrestronOnPrem-Agent"
   (jede Minute, Konto SYSTEM). Erneutes Ausfuehren aktualisiert Agent, Konfiguration und Aufgabe.
-  Als Administrator ausfuehren:
-    powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://10.0.0.50 -Token <Schluessel>
+  Als Administrator ausfuehren, mit dem gemeinsamen Registrierungsschluessel (AGENT_ENROLL_KEY aus .env):
+    powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://server -EnrollKey <Registrierungsschluessel>
+  oder mit einem im Webinterface erzeugten Schluessel fuer genau diesen PC:
+    powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://server -Token <Schluessel>
 #>
 param(
   [Parameter(Mandatory)] [string]$ServerUrl,
-  [Parameter(Mandatory)] [string]$Token,
+  [string]$Token = '',
+  [string]$EnrollKey = '',
   [string[]]$ExpectedPeripherals = @(),
   [int]$ExpectedDisplays = 2,
   # Ohne diesen Schalter muessen Kamera, Mikrofon und Lautsprecher angeschlossen sein (sonst Warnung)
@@ -15,6 +18,7 @@ param(
   [string]$InstallDir = 'C:\ProgramData\CrestronOnPrem'
 )
 $ErrorActionPreference = 'Stop'
+if (-not $Token -and -not $EnrollKey) { throw 'Bitte -EnrollKey (Registrierungsschluessel) oder -Token angeben.' }
 
 $scriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $agentPath  = Join-Path $InstallDir 'mtr-agent.ps1'
@@ -22,7 +26,7 @@ $configPath = Join-Path $InstallDir 'agent-config.json'
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -Force (Join-Path $scriptDir 'mtr-agent.ps1') $agentPath
-@{ ServerUrl = $ServerUrl; Token = $Token; ExpectedPeripherals = $ExpectedPeripherals; ExpectedDisplays = $ExpectedDisplays;
+@{ ServerUrl = $ServerUrl; Token = $Token; EnrollKey = $EnrollKey; ExpectedPeripherals = $ExpectedPeripherals; ExpectedDisplays = $ExpectedDisplays;
    ExpectAudioVideo = (-not $NoAudioVideoCheck) } |
   ConvertTo-Json | Set-Content -Encoding UTF8 $configPath
 

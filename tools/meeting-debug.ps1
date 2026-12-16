@@ -1,7 +1,9 @@
 <#
 .SYNOPSIS
   Diagnose fuer die Meeting-Erkennung. Schreibt 10 Minuten lang alle 20 Sekunden auf, welche Apps
-  laut Windows gerade Kamera oder Mikrofon benutzen, und welche Teams-Prozesse laufen.
+  laut Windows gerade Kamera oder Mikrofon benutzen, welche Teams-Prozesse laufen, was die
+  Teams-Rooms-App ins Ereignisprotokoll "Skype Room System" schreibt und welche Zeilen ihrer
+  Protokolldateien nach Anruf-/Meetingstatus aussehen. Daraus wird die Meeting-Erkennung abgeleitet.
   Laeuft als SYSTEM im Hintergrund, damit man waehrenddessen ein Meeting am Geraet starten kann.
 
   Starten (PowerShell als Administrator, im Ordner tools):
@@ -37,6 +39,22 @@ function Format-FileTime($v) {
 }
 
 "=== Start $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ===" | Out-File -FilePath $LogPath -Encoding UTF8
+$since = (Get-Date).AddMinutes(-1)
+$seenLines = New-Object 'System.Collections.Generic.HashSet[string]'
+$callPattern = 'callState|CallState|call_state|meetingState|MeetingState|InCall|inCall|isInCall|callStarted|callEnded|CallStarted|CallEnded|joinMeeting|leaveMeeting|hangUp|HangUp'
+# Wo die Teams-Rooms-App ihre Protokolle schreibt (neue und alte App-Version)
+$logDirs = @()
+foreach ($userDir in Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue) {
+  foreach ($pkg in 'MSTeamsRooms_8wekyb3d8bbwe', 'Microsoft.SkypeRoomSystem_8wekyb3d8bbwe', 'MSTeams_8wekyb3d8bbwe') {
+    foreach ($sub in 'LocalCache\Microsoft\MSTeams', 'LocalState\Tracing', 'LocalState') {
+      $d = Join-Path $userDir.FullName "AppData\Local\Packages\$pkg\$sub"
+      if (Test-Path $d) { $logDirs += $d }
+    }
+  }
+}
+"Protokollordner: $($logDirs -join '; ')" | Out-File -FilePath $LogPath -Append -Encoding UTF8
+"Ereignisprotokolle: $((Get-WinEvent -ListLog *Skype*, *Teams* -ErrorAction SilentlyContinue | ForEach-Object { "$($_.LogName) ($($_.RecordCount))" }) -join ', ')" |
+  Out-File -FilePath $LogPath -Append -Encoding UTF8
 $end = (Get-Date).AddMinutes($Minutes)
 while ((Get-Date) -lt $end) {
   $lines = @("--- $(Get-Date -Format 'HH:mm:ss') ---")
@@ -62,6 +80,36 @@ while ((Get-Date) -lt $end) {
     Where-Object { $_.ProcessName -match 'Teams|SkypeRoom|msedgewebview' } |
     ForEach-Object { "$($_.ProcessName)($($_.Id))" }
   $lines += "  Prozesse: $($procs -join ', ')"
+
+  # Ereignisprotokoll der Teams-Rooms-App: alles seit dem letzten Durchlauf
+  try {
+    Get-WinEvent -FilterHashtable @{ LogName = 'Skype Room System'; StartTime = $since } -ErrorAction Stop |
+      Sort-Object TimeCreated | ForEach-Object {
+        $msg = ($_.Message -replace '\s+', ' ')
+        if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + ' ...' }
+        $lines += "  EVENT {0} Id={1} {2}: {3}" -f $_.TimeCreated.ToString('HH:mm:ss'), $_.Id, $_.LevelDisplayName, $msg
+      }
+  } catch {
+    if ($_.Exception.Message -notmatch 'No events|Es wurden keine') { $lines += "  EVENT-Fehler: $($_.Exception.Message)" }
+  }
+
+  # Protokolldateien der App: neue Zeilen, die nach Anruf-/Meetingstatus aussehen
+  foreach ($dir in $logDirs) {
+    Get-ChildItem -Path $dir -Recurse -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.LastWriteTime -gt $since -and $_.Length -lt 200MB } | ForEach-Object {
+        $file = $_
+        Select-String -Path $file.FullName -Pattern $callPattern -ErrorAction SilentlyContinue |
+          Select-Object -Last 15 | ForEach-Object {
+            $t = $_.Line.Trim(); if ($t.Length -gt 300) { $t = $t.Substring(0, 300) + ' ...' }
+            $key = "$($file.FullName)|$t"
+            if (-not $seenLines.Contains($key)) {
+              [void]$seenLines.Add($key)
+              $lines += "  LOG $($file.Name): $t"
+            }
+          }
+      }
+  }
+  $since = Get-Date
   $lines | Out-File -FilePath $LogPath -Append -Encoding UTF8
   Start-Sleep -Seconds 20
 }

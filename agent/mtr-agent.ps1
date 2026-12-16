@@ -318,13 +318,20 @@ try {
   $errors.Add("Netzwerkanschluss: $($_.Exception.Message)")
 }
 
+# Seriennummer vom Crestron-Typenschild steht in der Registry; im BIOS steht die des PC-Herstellers
+$serial = ''
+try {
+  $serial = "$((Get-ItemProperty -Path 'HKLM:\SOFTWARE\Crestron Electronics\ImageSettings' -Name SerialNumber -ErrorAction Stop).SerialNumber)".Trim()
+} catch { }
+if (-not $serial -and $bios) { $serial = "$($bios.SerialNumber)".Trim() }
+
 $report = [ordered]@{
   hostname        = $env:COMPUTERNAME
   ip              = $ownIp
   mac             = $ownMac
   manufacturer    = if ($cs) { "$($cs.Manufacturer)" } else { '' }
   model           = if ($cs) { "$($cs.Model)" } else { '' }
-  serial          = if ($bios) { "$($bios.SerialNumber)" } else { '' }
+  serial          = $serial
   os_version      = if ($os) { "$($os.Caption) $($os.Version)" } else { '' }
   uptime_seconds  = $uptime
   mtr_app_running = $mtrRunning

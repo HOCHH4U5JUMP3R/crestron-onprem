@@ -39,14 +39,21 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
 
+/** Wandanzeige: Schluessel aus #/wall?key=..., nur lesend, ohne Anmeldung */
+export function kioskKey(): string {
+  try { return sessionStorage.getItem('kioskKey') || '' } catch { return '' }
+}
+
 export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  const headers: Record<string, string> = options.body !== undefined ? { 'Content-Type': 'application/json' } : {}
+  if (kioskKey()) headers['X-Kiosk-Key'] = kioskKey()
   const res = await fetch(path, {
     method: options.method ?? 'GET',
-    headers: options.body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     credentials: 'same-origin',
   })
-  if (res.status === 401 && !path.startsWith('/api/login')) {
+  if (res.status === 401 && !path.startsWith('/api/login') && !kioskKey()) {
     window.location.hash = '#/login'
   }
   if (!res.ok) {
@@ -83,3 +90,13 @@ export function locationPath(id: number | null, all: Location[]): string {
   while (cur) { parts.unshift(cur.name); cur = cur.parent_id != null ? byId.get(cur.parent_id) : undefined }
   return parts.join(' / ')
 }
+
+export interface OpenAlert {
+  room_id: number; room_name: string; path: string; problems: string[]
+  since: string; raised_at: string; ack_at: string | null; ack_by: string
+}
+export interface AlertHistory {
+  id: number; ts: string; room_id: number | null; room_name: string
+  kind: 'raised' | 'changed' | 'resolved' | 'ack'; problems: string[]; user: string
+}
+export interface AlertsResponse { open: OpenAlert[]; history: AlertHistory[]; teams: boolean }

@@ -5,13 +5,13 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import current_user
+from ..auth import current_user, viewer
 from ..db import get_db
 from ..models import Device, DeviceEvent, DeviceStatus, DeviceKind
 from ..schemas import RoomCell, RoomOverview
 from ..services import location_path, rooms, worst_status
 
-router = APIRouter(prefix="/api", tags=["Uebersicht"], dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/api", tags=["Uebersicht"])
 
 
 TOUCH_MODELS = ("TS-", "TSW-", "CCS-UC")
@@ -76,7 +76,7 @@ def _pc_cell(pcs: list[Device]) -> RoomCell:
     return RoomCell(state="online", text=text, device_id=pc.id)
 
 
-@router.get("/overview", response_model=list[RoomOverview])
+@router.get("/overview", response_model=list[RoomOverview], dependencies=[Depends(viewer)])
 def overview(db: Session = Depends(get_db)):
     result = []
     for room in rooms(db):
@@ -132,7 +132,7 @@ def _intervals(events: list[DeviceEvent], start: datetime, end: datetime, initia
     return total
 
 
-@router.get("/analytics")
+@router.get("/analytics", dependencies=[Depends(current_user)])
 def analytics(days: int = 7, db: Session = Depends(get_db)):
     """Verfuegbarkeit und Meetingzeit je Raum im gewaehlten Zeitraum."""
     days = max(1, min(days, 365))
@@ -161,7 +161,7 @@ def analytics(days: int = 7, db: Session = Depends(get_db)):
     return {"days": days, "rooms": out}
 
 
-@router.get("/inventory")
+@router.get("/inventory", dependencies=[Depends(current_user)])
 def inventory(db: Session = Depends(get_db)):
     rows = []
     for d in db.scalars(select(Device).order_by(Device.name)):

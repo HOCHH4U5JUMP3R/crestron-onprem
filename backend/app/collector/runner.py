@@ -162,6 +162,12 @@ async def check_device_by_id(device_id: int) -> None:
         await _check(t, asyncio.Semaphore(1))
 
 
+def _alerts() -> int:
+    from ..alerts import evaluate
+    with SessionLocal() as db:
+        return evaluate(db)
+
+
 async def loop() -> None:
     log.info("Collector gestartet, Intervall %s s", settings.collector_interval)
     while True:
@@ -170,4 +176,10 @@ async def loop() -> None:
             log.info("Durchlauf fertig, %s Geraete abgefragt", n)
         except Exception:
             log.exception("Collector-Durchlauf fehlgeschlagen")
+        try:
+            sent = await asyncio.to_thread(_alerts)
+            if sent:
+                log.info("%s Teams-Nachricht(en) verschickt", sent)
+        except Exception:
+            log.exception("Alarmpruefung fehlgeschlagen")
         await asyncio.sleep(settings.collector_interval)

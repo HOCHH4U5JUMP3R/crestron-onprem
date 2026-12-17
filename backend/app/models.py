@@ -112,3 +112,30 @@ class DeviceEvent(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
 
     device: Mapped[Device] = relationship(back_populates="events")
+
+
+class AlertState(Base):
+    """Offene Probleme eines Raums. raised_at gesetzt = Alarm ausgeloest (Problem besteht laenger als ALERT_DELAY)."""
+    __tablename__ = "alert_states"
+
+    room_id: Mapped[int] = mapped_column(ForeignKey("locations.id", ondelete="CASCADE"), primary_key=True)
+    problems: Mapped[list] = mapped_column(JSON, default=list)
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    raised_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ack_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ack_by: Mapped[str] = mapped_column(String(64), default="")
+    # Teams-Nachricht zum aktuellen Stand noch nicht zugestellt (wird im naechsten Durchlauf wiederholt)
+    notify_pending: Mapped[bool] = mapped_column(default=False)
+
+
+class AlertEvent(Base):
+    """Verlauf: Alarm ausgeloest, geaendert, behoben, quittiert."""
+    __tablename__ = "alert_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    room_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id", ondelete="SET NULL"), nullable=True)
+    room_name: Mapped[str] = mapped_column(String(128), default="")
+    kind: Mapped[str] = mapped_column(String(16))   # raised | changed | resolved | ack
+    problems: Mapped[list] = mapped_column(JSON, default=list)
+    user: Mapped[str] = mapped_column(String(64), default="")

@@ -272,20 +272,67 @@ def test_agent_enroll_with_shared_key(logged_in, monkeypatch):
     assert len([x for x in c.get("/api/devices").json() if x["kind"] == "mtr_pc"]) == 1
 
 
-def test_overview_cells(logged_in):
+def test_alerts_list_teams_ack_and_kiosk(logged_in, monkeypatch):
+    from datetime import timedelta
+
+    from app.alerts import evaluate
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import utcnow
+
+    monkeypatch.setattr(settings, "teams_webhook_url", "https://example.invalid/hook")
+    monkeypatch.setattr(settings, "alert_delay", 300)
+    monkeypatch.setattr(settings, "kiosk_key", "wand")
     c = logged_in
-    monkeypatch.setattr(settings, "agent_enroll_key", "")
-    assert c.post("/api/agent/enroll", json={"hostname": "A-AS1000150"}, headers={"X-Enroll-Key": "x"}).status_code == 401
-    monkeypatch.setattr(settings, "agent_enroll_key", "gemeinsam")
-    assert c.post("/api/agent/enroll", json={"hostname": "A-AS1000150"}, headers={"X-Enroll-Key": "falsch"}).status_code == 401
-    r = c.post("/api/agent/enroll", json={"hostname": "A-AS1000150", "serial": "2624OMA20173", "mac": "AA-BB-CC-DD-EE-01"},
-               headers={"X-Enroll-Key": "gemeinsam"}).json()
-    t1, dev_id = r["token"], r["device_id"]
-    assert c.post("/api/agent/report", json={"mtr_app_running": True}, headers={"X-Agent-Token": t1}).status_code == 200
-    d = c.get(f"/api/devices/{dev_id}").json()
-    assert d["kind"] == "mtr_pc" and d["room_id"] is None and d["serial"] == "2624OMA20173"
-    # erneute Anmeldung (z. B. Neuinstallation): gleicher PC, neuer Schluessel, alter ungueltig
-    r2 = c.post("/api/agent/enroll", json={"hostname": "a-as1000150"}, headers={"X-Enroll-Key": "gemeinsam"}).json()
-    assert r2["device_id"] == dev_id and r2["token"] != t1
-    assert c.post("/api/agent/report", json={}, headers={"X-Agent-Token": t1}).status_code == 401
-    assert len([x for x in c.get("/api/devices").json() if x["kind"] == "mtr_pc"]) == 1
+    room = _room(c)
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    h = {"X-Agent-Token": token}
+    sent = []
+    ok = {"v": True}
+
+    def report(**kw):
+        c.post("/api/agent/report", headers=h, json={"mtr_app_running": True, **kw})
+
+    def run(minutes):
+        with SessionLocal() as db:
+            return evaluate(db, now=utcnow() + timedelta(minutes=minutes),
+                            sender=lambda p: (sent.append(p), ok["v"])[1])
+
+    report(mtr_app_running=False, disk_free_gb=3.0)
+    assert run(0) == 0 and c.get("/api/alerts").json()["open"] == []   # noch innerhalb der Verzoegerung
+    ok["v"] = False                                    # Teams nicht erreichbar
+    assert run(6) == 1
+    a = c.get("/api/alerts").json()
+    assert len(a["open"]) == 1 and "Teams-Rooms-App" in a["open"][0]["problems"][0]
+    assert not any("Speicher" in p for p in a["open"][0]["problems"])
+    ok["v"] = True
+    assert run(7) == 0 and len(sent) == 2               # Teams-Versand wiederholt, kein neues Ereignis
+    assert run(8) == 0 and len(sent) == 2
+
+    # Quittieren nur angemeldet; Wandanzeige darf lesen, aber nicht quittieren
+    c.cookies.clear()
+    assert c.get("/api/alerts").status_code == 401
+    assert c.get("/api/alerts", headers={"X-Kiosk-Key": "falsch"}).status_code == 401
+    assert c.get("/api/alerts", headers={"X-Kiosk-Key": "wand"}).status_code == 200
+    assert c.get("/api/overview", headers={"X-Kiosk-Key": "wand"}).status_code == 200
+    assert c.post(f"/api/alerts/{room['id']}/ack", headers={"X-Kiosk-Key": "wand"}).status_code == 401
+    assert c.get("/api/devices", headers={"X-Kiosk-Key": "wand"}).status_code == 401
+    c.post("/api/login", json={"username": "admin", "password": "admin-passwort-123"})
+    assert c.post(f"/api/alerts/{room['id']}/ack").status_code == 200
+    assert c.get("/api/alerts").json()["open"][0]["ack_by"] == "admin"
+
+    # neues Problem: wieder unquittiert, Aktualisierung in Teams
+    report(mtr_app_running=False, expect_audio_video=True, mtr_hardware={"Camera": "Unhealthy"})
+    assert run(9) == 1 and "Geändert" in str(sent[-1])
+    assert c.get("/api/alerts").json()["open"][0]["ack_at"] is None
+    report()
+    assert run(10) == 1 and "Behoben" in str(sent[-1])
+    hist = c.get("/api/alerts").json()
+    assert hist["open"] == [] and [e["kind"] for e in hist["history"]][:4] == ["resolved", "changed", "ack", "raised"]
+
+    # kurzer Aussetzer unter der Verzoegerung: kein Alarm
+    report(mtr_app_running=False)
+    assert run(11) == 0
+    report()
+    assert run(12) == 0 and c.get("/api/alerts").json()["open"] == []

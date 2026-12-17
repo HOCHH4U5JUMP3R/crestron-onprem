@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, formatUptime, roomColumns, statusLabels, type RoomOverview } from '../api'
+import AlertBanner from '../components/AlertBanner.vue'
+
+const props = defineProps<{ wall?: boolean }>()
 
 const router = useRouter()
 const rooms = ref<RoomOverview[]>([])
@@ -43,13 +46,14 @@ onUnmounted(() => window.clearInterval(timer))
 </script>
 
 <template>
-  <h1>Übersicht</h1>
+  <h1 v-if="!props.wall">Übersicht</h1>
+  <AlertBanner v-if="!props.wall" />
   <p v-if="error" class="error">{{ error }}</p>
   <div class="toolbar">
     <span v-for="(n, s) in counts" :key="s" class="pill"><span class="dot" :class="s" />{{ statusLabels[s] }}: {{ n }}</span>
     <span class="pill"><span class="dot meeting" />Im Meeting: {{ meetings }}</span>
-    <label class="inline" style="margin-left: auto"><input type="checkbox" v-model="onlyProblems" /> nur Räume mit Problemen</label>
-    <input v-model="filter" placeholder="Raum suchen" />
+    <label v-if="!props.wall" class="inline" style="margin-left: auto"><input type="checkbox" v-model="onlyProblems" /> nur Räume mit Problemen</label>
+    <input v-if="!props.wall" v-model="filter" placeholder="Raum suchen" />
   </div>
   <p v-if="!rooms.length" class="muted">Noch keine Räume angelegt. Lege sie unter „Räume“ an.</p>
   <table v-else class="rooms">
@@ -61,7 +65,7 @@ onUnmounted(() => window.clearInterval(timer))
       </tr>
     </thead>
     <tbody>
-      <tr v-for="r in shown" :key="r.id" class="clickable" @click="router.push(`/room/${r.id}`)">
+      <tr v-for="r in shown" :key="r.id" :class="{ clickable: !props.wall }" @click="!props.wall && router.push(`/room/${r.id}`)">
         <td>
           <span class="dot" :class="r.status" /><strong>{{ r.name }}</strong>
           <div class="muted">{{ r.path || '–' }}</div>
@@ -77,6 +81,6 @@ onUnmounted(() => window.clearInterval(timer))
       </tr>
     </tbody>
   </table>
-  <p class="muted" style="margin-top: 8px">Grün = ok, gelb = Warnung, rot = offline, grau = unbekannt, – = im Raum nicht vorhanden.
+  <p v-if="!props.wall" class="muted" style="margin-top: 8px">Grün = ok, gelb = Warnung, rot = offline, grau = unbekannt, – = im Raum nicht vorhanden.
     Mit der Maus über einem Punkt steht der Grund. Klick auf einen Raum öffnet die Raumseite.</p>
 </template>

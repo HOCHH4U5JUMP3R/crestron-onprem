@@ -1,11 +1,12 @@
 """Raumuebersicht und Auswertungen."""
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import current_user
+from ..config import settings
 from ..db import get_db
 from ..models import Device, DeviceEvent, DeviceStatus, DeviceKind
 from ..schemas import RoomCell, RoomOverview
@@ -178,3 +179,18 @@ def inventory(db: Session = Depends(get_db)):
                          "model": disp.get("model", ""), "serial": disp.get("serial", ""), "mac": "",
                          "firmware": "", "hostname": f"an {d.name}", "ip": ""})
     return rows
+
+
+@router.post("/alerts/test")
+def alerts_test(db: Session = Depends(get_db)):
+    """Schickt eine Testnachricht in den Teams-Kanal."""
+    from ..alerts import send
+    if not settings.teams_webhook_url:
+        raise HTTPException(400, "TEAMS_WEBHOOK_URL ist nicht gesetzt")
+    payload = {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive",
+               "contentUrl": None, "content": {"type": "AdaptiveCard", "version": "1.2", "body": [
+                   {"type": "TextBlock", "text": "Testnachricht vom Crestron-Monitoring", "weight": "Bolder", "wrap": True},
+                   {"type": "TextBlock", "text": "Wenn du das liest, kommen Alarme in diesem Kanal an.", "wrap": True}]}}]}
+    if not send(payload):
+        raise HTTPException(502, "Teams hat die Nachricht nicht angenommen, Details im Server-Log (docker compose logs app)")
+    return {"ok": True}

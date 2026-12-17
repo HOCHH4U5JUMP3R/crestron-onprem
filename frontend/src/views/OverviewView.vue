@@ -34,6 +34,17 @@ const shown = computed(() => {
     .sort((a, b) => order[a.status] - order[b.status] || a.path.localeCompare(b.path) || a.name.localeCompare(b.name))
 })
 
+const testMsg = ref('')
+async function teamsTest() {
+  testMsg.value = 'Sende …'
+  try {
+    await api('/api/alerts/test', { method: 'POST' })
+    testMsg.value = 'Testnachricht verschickt, bitte im Teams-Kanal prüfen.'
+  } catch (e: any) {
+    testMsg.value = e.message
+  }
+}
+
 function gb(v: number | null) {
   return v == null ? '–' : `${v.toLocaleString('de-DE', { maximumFractionDigits: 0 })} GB`
 }
@@ -79,4 +90,5 @@ onUnmounted(() => window.clearInterval(timer))
   </table>
   <p class="muted" style="margin-top: 8px">Grün = ok, gelb = Warnung, rot = offline, grau = unbekannt, – = im Raum nicht vorhanden.
     Mit der Maus über einem Punkt steht der Grund. Klick auf einen Raum öffnet die Raumseite.</p>
+  <p class="muted">Teams-Alarme: <button class="secondary" @click="teamsTest">Testnachricht senden</button> {{ testMsg }}</p>
 </template>

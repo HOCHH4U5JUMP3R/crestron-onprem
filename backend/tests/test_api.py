@@ -270,3 +270,46 @@ def test_agent_enroll_with_shared_key(logged_in, monkeypatch):
     assert r2["device_id"] == dev_id and r2["token"] != t1
     assert c.post("/api/agent/report", json={}, headers={"X-Agent-Token": t1}).status_code == 401
     assert len([x for x in c.get("/api/devices").json() if x["kind"] == "mtr_pc"]) == 1
+
+
+def test_teams_alerts_delay_update_and_resolve(logged_in, monkeypatch):
+    from datetime import timedelta
+
+    from app.alerts import evaluate
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import utcnow
+
+    monkeypatch.setattr(settings, "teams_webhook_url", "https://example.invalid/hook")
+    monkeypatch.setattr(settings, "alert_delay", 300)
+    c = logged_in
+    room = _room(c)
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    h = {"X-Agent-Token": token}
+    sent = []
+
+    def report(**kw):
+        c.post("/api/agent/report", headers=h, json={"mtr_app_running": True, **kw})
+
+    def run(minutes):
+        with SessionLocal() as db:
+            return evaluate(db, now=utcnow() + timedelta(minutes=minutes), sender=lambda p: sent.append(p) or True)
+
+    report(mtr_app_running=False, disk_free_gb=3.0)
+    assert run(0) == 0                     # noch innerhalb der Verzoegerung
+    assert run(6) == 1                     # jetzt Alarm
+    text = str(sent[-1])
+    assert "Teams-Rooms-App" in text and "Speicher" not in text
+    assert run(7) == 0                     # keine Wiederholung
+    report(mtr_app_running=False, expect_audio_video=True, mtr_hardware={"Camera": "Unhealthy"})
+    assert run(8) == 1 and "Kamera" in str(sent[-1]) and "Geändert" in str(sent[-1])
+    report()
+    assert run(9) == 1 and "Behoben" in str(sent[-1])
+    assert run(10) == 0
+
+    # kurzer Aussetzer unter der Verzoegerung: gar keine Nachricht
+    report(mtr_app_running=False)
+    assert run(11) == 0
+    report()
+    assert run(12) == 0 and len(sent) == 3

@@ -112,3 +112,13 @@ class DeviceEvent(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
 
     device: Mapped[Device] = relationship(back_populates="events")
+
+
+class AlertState(Base):
+    """Offene Probleme eines Raums und ob dafuer schon ein Alarm verschickt wurde."""
+    __tablename__ = "alert_states"
+
+    room_id: Mapped[int] = mapped_column(ForeignKey("locations.id", ondelete="CASCADE"), primary_key=True)
+    problems: Mapped[list] = mapped_column(JSON, default=list)
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -88,6 +88,22 @@ Tägliche Sicherung der Datenbank, z. B. per Cron in der VM auf ein Netzlaufwerk
 docker compose exec -T db pg_dump -U crestron crestron | gzip > /mnt/backup/crestron-$(date +%F).sql.gz
 ```
 
+## Alarme in Teams
+
+Nach jedem Durchlauf (jede Minute) prüft der Server pro Raum: Gerät offline (z. B. Agent meldet sich nicht),
+Teams-Rooms-App läuft nicht, Gerät fehlt (Kamera, Mikrofon, Lautsprecher, Displays, Touchpanel, AirMedia).
+Besteht ein Problem länger als `ALERT_DELAY` (Standard 5 Minuten), geht eine Karte in den Teams-Kanal. Ändert sich
+die Liste der Probleme, kommt eine Aktualisierung, sind alle behoben, eine Entwarnung. Kurze Aussetzer bleiben stumm.
+Wenig Speicher löst keinen Alarm aus. Räume ohne Zuordnung („Ohne Raum“) werden nicht gemeldet.
+
+1. **Webhook in Teams anlegen:** im Kanal (z. B. „Test-Videokonference“) → `…` → **Workflows** → Vorlage
+   „Beim Empfang einer Webhookanfrage in einem Kanal posten“ → Team und Kanal wählen → Adresse kopieren.
+   Der Workflow gehört dem Konto, das ihn anlegt; am besten ein Funktionskonto verwenden.
+2. In `.env` eintragen: `TEAMS_WEBHOOK_URL='<Adresse>'` und `PUBLIC_URL=http://<Win11-Rechner>`.
+   Kommt der Server nur über einen Proxy ins Internet, zusätzlich `HTTPS_PROXY=http://<proxy>:<port>`.
+3. `docker compose up -d`, dann in der Übersicht unten **Testnachricht senden**.
+   Kommt nichts an: `docker compose logs app | grep -i webhook`.
+
 ## Agent auf den Teams-Rooms-PCs
 
 1. Im Webinterface das Gerät vom Typ „Teams-Rooms-PC (Agent)“ anlegen und auf der Geräteseite

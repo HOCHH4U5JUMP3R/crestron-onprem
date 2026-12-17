@@ -48,6 +48,22 @@ if (-not $config.Token -and $config.EnrollKey) {
   if (-not $DryRun) { Save-Config }
 }
 
+function Save-Config {
+  $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -Path $ConfigPath
+}
+
+# --- Selbstanmeldung mit dem gemeinsamen Registrierungsschluessel ---
+# Hat der Agent noch keinen eigenen Schluessel, meldet er sich mit EnrollKey an. Der Server legt den PC
+# anhand des Hostnamens an (oder findet ihn wieder) und gibt einen eigenen Schluessel zurueck.
+if (-not $config.Token -and $config.EnrollKey) {
+  $enrollBody = @{ hostname = $env:COMPUTERNAME } | ConvertTo-Json
+  $enrolled = Invoke-RestMethod -Method Post -Uri "$($config.ServerUrl.TrimEnd('/'))/api/agent/enroll" `
+    -Body ([Text.Encoding]::UTF8.GetBytes($enrollBody)) -ContentType 'application/json; charset=utf-8' `
+    -Headers @{ 'X-Enroll-Key' = $config.EnrollKey } -TimeoutSec 20
+  $config | Add-Member -NotePropertyName Token -NotePropertyValue $enrolled.token -Force
+  if (-not $DryRun) { Save-Config }
+}
+
 # --- Inventar ---
 $cs   = Try-Get { Get-CimInstance Win32_ComputerSystem }
 $bios = Try-Get { Get-CimInstance Win32_BIOS }

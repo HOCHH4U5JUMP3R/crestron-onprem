@@ -111,5 +111,7 @@ export interface Wallboard {
   rooms_with_warning: number; resolved_today: number; resolved_week: number
   availability_week: number | null; mttr_week_minutes: number | null
   meetings_week: number; meeting_hours_week: number; utilization_week: number | null
+  work_hours: string
+  top_rooms: { id: number; name: string; path: string; meetings: number; meeting_hours: number; utilization: number | null }[]
   days: WallDay[]; rooms: WallRoom[]
 }

@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, fmtTime, type AlertsResponse, type OpenAlert } from '../api'
 
 /** Offene Alarme oben auf der Seite, mit Ton bei neuen unquittierten Alarmen. readonly = Wandanzeige. */
-const props = defineProps<{ readonly?: boolean; compact?: boolean }>()
+const props = defineProps<{ readonly?: boolean; compact?: boolean; max?: number }>()
 const open = ref<OpenAlert[]>([])
 const error = ref('')
 let timer: number | undefined
@@ -12,6 +12,12 @@ const soundOn = ref(false)
 const known = new Set<string>()
 
 const unacked = computed(() => open.value.filter((a) => !a.ack_at))
+// Unquittierte zuerst; in der kompakten Ansicht hoechstens max Eintraege
+const shown = computed(() => {
+  const list = [...open.value].sort((a, b) => Number(!!a.ack_at) - Number(!!b.ack_at) || a.since.localeCompare(b.since))
+  return props.max ? list.slice(0, props.max) : list
+})
+const hidden = computed(() => open.value.length - shown.value.length)
 
 function beep() {
   if (!audio || audio.state !== 'running') return
@@ -79,7 +85,17 @@ onUnmounted(() => { window.clearInterval(timer); audio?.close() })
 
 <template>
   <div v-if="error" class="error">{{ error }}</div>
-  <div v-for="a in open" :key="a.room_id" class="alarm" :class="{ acked: a.ack_at, compact: props.compact }">
+  <template v-if="props.compact">
+    <div v-for="a in shown" :key="a.room_id" class="alarm compact" :class="{ acked: a.ack_at }">
+      <div class="alarm-line">
+        <strong>{{ a.room_name }}</strong>
+        <span class="alarm-what">{{ a.problems.map((p) => p.replace(/^[^:]+: /, '')).join(', ') }}</span>
+        <span class="alarm-since">{{ a.ack_at ? '✓ ' : '' }}{{ sinceText(a.since) }}</span>
+      </div>
+    </div>
+    <p v-if="hidden > 0" class="alarm-more">+ {{ hidden }} weitere Störung{{ hidden > 1 ? 'en' : '' }}</p>
+  </template>
+  <div v-else v-for="a in open" :key="a.room_id" class="alarm" :class="{ acked: a.ack_at }">
     <div class="alarm-head">
       <strong>{{ a.ack_at ? 'Quittiert' : 'Alarm' }}: {{ a.room_name }}</strong>
       <span class="muted">{{ a.path }} · seit {{ props.compact ? sinceText(a.since) : fmtTime(a.since) }}</span>

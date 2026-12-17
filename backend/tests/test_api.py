@@ -368,3 +368,33 @@ def test_wallboard_kpis(logged_in, monkeypatch):
     w = c.get("/api/wallboard", headers={"X-Kiosk-Key": "wand"}).json()
     assert w["rooms_with_alarm"] == 0 and w["resolved_today"] == 1 and w["resolved_week"] == 1
     assert w["availability_week"] is not None and w["availability_week"] <= 100
+
+
+def test_wallboard_top_rooms_and_utilization(logged_in, monkeypatch):
+    from datetime import datetime, time, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.config import settings
+    from app.models import utcnow
+
+    monkeypatch.setattr(settings, "work_days", [1, 2, 3, 4, 5, 6, 7])   # unabhaengig vom Wochentag des Testlaufs
+    monkeypatch.setattr(settings, "work_start", 0)
+    monkeypatch.setattr(settings, "work_end", 23)
+    c = logged_in
+    room = _room(c)
+    other = c.post("/api/locations", json={"name": "Raum 3.15", "kind": "room", "parent_id": room["parent_id"]}).json()
+    tz = ZoneInfo(settings.timezone)
+    today0 = datetime.combine(utcnow().astimezone(tz).date(), time.min, tz)
+    now = utcnow()
+    for rm, minutes in ((room, 60), (other, 20)):
+        pc = c.post("/api/devices", json={"name": f"PC {rm['name']}", "kind": "mtr_pc", "room_id": rm["id"]}).json()
+        token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+        start = max(today0, now - timedelta(minutes=minutes + 5))
+        c.post("/api/agent/report", headers={"X-Agent-Token": token}, json={"call_events": [
+            {"ts": start.isoformat(), "state": "InACall"},
+            {"ts": (start + timedelta(minutes=minutes)).isoformat(), "state": "Idle"}]})
+    w = c.get("/api/wallboard").json()
+    names = [r["name"] for r in w["top_rooms"]]
+    if now - today0 > timedelta(minutes=70):     # genug Zeit seit Mitternacht fuer beide Meetings
+        assert names[:2] == [room["name"], "Raum 3.15"] and w["top_rooms"][0]["meeting_hours"] == 1.0
+    assert w["utilization_week"] is not None and 0 < w["utilization_week"] <= 100

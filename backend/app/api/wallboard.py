@@ -32,6 +32,30 @@ def _alarm_periods(events: list[AlertEvent], open_since: dict[int, datetime], no
     return periods
 
 
+def _on_intervals(events: list[DeviceEvent], start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Zeitraeume, in denen ein Meeting lief (Ereignisse nach Zeit sortiert), beschnitten auf [start, end]."""
+    out, state, since = [], "off", start
+    for e in events:
+        ts = _aware(e.ts)
+        if ts < start:
+            state = e.value
+            continue
+        if ts > end:
+            break
+        if state == "on" and e.value != "on":
+            out.append((since, ts))
+        if e.value == "on" and state != "on":
+            since = ts
+        state = e.value
+    if state == "on":
+        out.append((max(since, start), end))
+    return [(b, e) for b, e in out if e > b]
+
+
+def _overlap(intervals, windows) -> float:
+    return sum(max(0.0, (min(e, we) - max(b, wb)).total_seconds()) for b, e in intervals for wb, we in windows)
+
+
 @router.get("/wallboard", dependencies=[Depends(viewer)])
 def wallboard(db: Session = Depends(get_db)):
     tz = ZoneInfo(settings.timezone)
@@ -72,20 +96,44 @@ def wallboard(db: Session = Depends(get_db)):
         days.append({"day": WEEKDAYS[i], "date": (week_start_local + timedelta(days=i)).date().isoformat(),
                      "start": d_start, "end": d_start + timedelta(days=1),
                      "meetings": 0, "meeting_hours": 0.0, "alarms": 0, "future": d_start > now})
-    pcs = [d for r in room_list for d in r.devices if d.kind == DeviceKind.mtr_pc]
+    # Arbeitszeitfenster dieser Woche bis jetzt (fuer die Auslastung)
+    work = []
+    for i, day in enumerate(days):
+        if i + 1 not in settings.work_days:
+            continue
+        local_day = (week_start_local + timedelta(days=i)).date()
+        wb = datetime.combine(local_day, time(settings.work_start), tz).astimezone(now.tzinfo)
+        we = min(datetime.combine(local_day, time(settings.work_end), tz).astimezone(now.tzinfo), now)
+        if we > wb:
+            work.append((wb, we))
+    work_seconds = sum((we - wb).total_seconds() for wb, we in work)
+
     meeting_seconds_week = 0.0
     meetings_week = 0
-    for pc in pcs:
-        usage = list(db.scalars(select(DeviceEvent).where(DeviceEvent.device_id == pc.id, DeviceEvent.type == "usage",
-                                                          DeviceEvent.key == "in_meeting").order_by(DeviceEvent.ts)))
-        for day in days:
-            if day["future"]:
-                continue
-            end = min(day["end"], now)
-            day["meeting_hours"] += _intervals(usage, day["start"], end, "off", {"on"}) / 3600
-            day["meetings"] += sum(1 for e in usage if e.value == "on" and day["start"] <= _aware(e.ts) < end)
-        meeting_seconds_week += _intervals(usage, week_start, now, "off", {"on"})
-        meetings_week += sum(1 for e in usage if e.value == "on" and _aware(e.ts) >= week_start)
+    work_meeting_seconds = 0.0
+    per_room = []
+    for room in room_list:
+        r_seconds, r_work, r_count = 0.0, 0.0, 0
+        for pc in [d for d in room.devices if d.kind == DeviceKind.mtr_pc]:
+            usage = list(db.scalars(select(DeviceEvent).where(
+                DeviceEvent.device_id == pc.id, DeviceEvent.type == "usage",
+                DeviceEvent.key == "in_meeting").order_by(DeviceEvent.ts)))
+            iv = _on_intervals(usage, week_start, now)
+            r_seconds += sum((e - b).total_seconds() for b, e in iv)
+            r_work += _overlap(iv, work)
+            r_count += sum(1 for e in usage if e.value == "on" and _aware(e.ts) >= week_start)
+            _per_day(usage, days, now)
+        meeting_seconds_week += r_seconds
+        work_meeting_seconds += r_work
+        meetings_week += r_count
+        if r_count or r_seconds:
+            per_room.append({"id": room.id, "name": room.name, "path": location_path(room), "meetings": r_count,
+                             "meeting_hours": round(r_seconds / 3600, 1),
+                             "utilization": round(100 * r_work / work_seconds, 1) if work_seconds else None})
+    per_room.sort(key=lambda x: (-x["meeting_hours"], -x["meetings"], x["name"]))
+    utilization = round(100 * work_meeting_seconds / (work_seconds * len(room_list)), 1) \
+        if work_seconds and room_list else None
+
     for e in alert_events:
         if e.kind == "raised":
             for day in days:
@@ -105,8 +153,19 @@ def wallboard(db: Session = Depends(get_db)):
         "mttr_week_minutes": mttr,
         "meetings_week": meetings_week,
         "meeting_hours_week": round(meeting_seconds_week / 3600, 1),
-        "utilization_week": round(100 * meeting_seconds_week / capacity, 1) if room_list else None,
+        "utilization_week": utilization,
+        "work_hours": f"{settings.work_start}–{settings.work_end} Uhr",
+        "top_rooms": per_room[:5],
         "days": [{k: (round(v, 1) if k == "meeting_hours" else v) for k, v in d.items() if k not in ("start", "end")}
                  for d in days],
         "rooms": tiles,
     }
+
+
+def _per_day(usage: list[DeviceEvent], days: list[dict], now: datetime) -> None:
+    for day in days:
+        if day["future"]:
+            continue
+        end = min(day["end"], now)
+        day["meeting_hours"] += _intervals(usage, day["start"], end, "off", {"on"}) / 3600
+        day["meetings"] += sum(1 for e in usage if e.value == "on" and day["start"] <= _aware(e.ts) < end)

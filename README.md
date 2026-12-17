@@ -131,9 +131,11 @@ bleiben stumm. Wenig Speicher löst keinen Alarm aus, Räume ohne Zuordnung („
 
 Für den Monitor im Büro gibt es eine dunkle Vollbildansicht ohne Menü und ohne Anmeldung, nur lesend. Sie zeigt
 oben die Kennzahlen (Räume überwacht, Meeting läuft, Störungen jetzt, behoben heute/Woche, Verfügbarkeit der Woche
-mit durchschnittlicher Behebungszeit, Meetings der Woche), darunter alle Räume als Kacheln nach Standort
+mit durchschnittlicher Behebungszeit, Auslastung, Meetings der Woche), darunter alle Räume als Kacheln nach Standort
 (grün frei, blau Meeting, gelb Warnung, rot offline, roter Rahmen = offener Alarm) und rechts die aktuellen
-Störungen und ein Wochendiagramm mit Meetings und Störungen je Tag. Verfügbarkeit = Anteil der Zeit seit Montag
+Störungen, die fünf meistgenutzten Räume der Woche und ein Wochendiagramm mit Meetings und Störungen je Tag.
+Auslastung = Anteil der Arbeitszeit (`WORK_DAYS` 1–5 = Mo–Fr, `WORK_START`–`WORK_END`, Standard 7–18 Uhr), in der
+in den Räumen ein Meeting lief. Verfügbarkeit = Anteil der Zeit seit Montag
 0 Uhr, in der für die Räume kein Alarm bestand (`TIMEZONE`, Standard Europe/Berlin).
 
 1. In `.env` `KIOSK_KEY=<zufälliger Wert>` setzen (`openssl rand -hex 16`), `docker compose up -d`.

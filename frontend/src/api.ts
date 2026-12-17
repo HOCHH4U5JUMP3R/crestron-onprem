@@ -100,3 +100,18 @@ export interface AlertHistory {
   kind: 'raised' | 'changed' | 'resolved' | 'ack'; problems: string[]; user: string
 }
 export interface AlertsResponse { open: OpenAlert[]; history: AlertHistory[]; teams: boolean }
+
+export interface WallRoom {
+  id: number; name: string; path: string; status: Status; in_meeting: boolean
+  alarm: 'open' | 'acked' | null; problems: string[]
+}
+export interface WallDay { day: string; date: string; meetings: number; meeting_hours: number; alarms: number; future: boolean }
+export interface Wallboard {
+  now: string; rooms_total: number; rooms_in_meeting: number; rooms_with_alarm: number; alarms_unacked: number
+  rooms_with_warning: number; resolved_today: number; resolved_week: number
+  availability_week: number | null; mttr_week_minutes: number | null
+  meetings_week: number; meeting_hours_week: number; utilization_week: number | null
+  work_hours: string
+  top_rooms: { id: number; name: string; path: string; meetings: number; meeting_hours: number; utilization: number | null }[]
+  days: WallDay[]; rooms: WallRoom[]
+}

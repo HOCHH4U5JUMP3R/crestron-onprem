@@ -129,7 +129,12 @@ bleiben stumm. Wenig Speicher löst keinen Alarm aus, Räume ohne Zuordnung („
 
 ### Wandanzeige
 
-Für den Monitor im Büro gibt es eine Ansicht ohne Menü und ohne Anmeldung, nur lesend:
+Für den Monitor im Büro gibt es eine dunkle Vollbildansicht ohne Menü und ohne Anmeldung, nur lesend. Sie zeigt
+oben die Kennzahlen (Räume überwacht, Meeting läuft, Störungen jetzt, behoben heute/Woche, Verfügbarkeit der Woche
+mit durchschnittlicher Behebungszeit, Meetings der Woche), darunter alle Räume als Kacheln nach Standort
+(grün frei, blau Meeting, gelb Warnung, rot offline, roter Rahmen = offener Alarm) und rechts die aktuellen
+Störungen und ein Wochendiagramm mit Meetings und Störungen je Tag. Verfügbarkeit = Anteil der Zeit seit Montag
+0 Uhr, in der für die Räume kein Alarm bestand (`TIMEZONE`, Standard Europe/Berlin).
 
 1. In `.env` `KIOSK_KEY=<zufälliger Wert>` setzen (`openssl rand -hex 16`), `docker compose up -d`.
 2. Auf dem Win11-Rechner Edge im Vollbild starten, mit Ton ohne Klick:

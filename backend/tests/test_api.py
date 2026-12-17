@@ -336,3 +336,35 @@ def test_alerts_list_teams_ack_and_kiosk(logged_in, monkeypatch):
     assert run(11) == 0
     report()
     assert run(12) == 0 and c.get("/api/alerts").json()["open"] == []
+
+
+def test_wallboard_kpis(logged_in, monkeypatch):
+    from datetime import timedelta
+
+    from app.alerts import evaluate
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import utcnow
+
+    monkeypatch.setattr(settings, "alert_delay", 0)
+    monkeypatch.setattr(settings, "kiosk_key", "wand")
+    c = logged_in
+    room = _room(c)
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    h = {"X-Agent-Token": token}
+    now = utcnow()
+    c.post("/api/agent/report", headers=h, json={"mtr_app_running": False, "in_meeting": True, "call_events": [
+        {"ts": (now - timedelta(minutes=30)).isoformat(), "state": "InACall"}]})
+    with SessionLocal() as db:
+        evaluate(db)
+    w = c.get("/api/wallboard", headers={"X-Kiosk-Key": "wand"}).json()
+    assert w["rooms_total"] >= 1 and w["rooms_in_meeting"] == 1 and w["rooms_with_alarm"] == 1
+    assert w["meetings_week"] == 1 and 0.4 < w["meeting_hours_week"] < 0.6
+    assert len(w["days"]) == 7 and sum(d["alarms"] for d in w["days"]) == 1
+    c.post("/api/agent/report", headers=h, json={"mtr_app_running": True})
+    with SessionLocal() as db:
+        evaluate(db)
+    w = c.get("/api/wallboard", headers={"X-Kiosk-Key": "wand"}).json()
+    assert w["rooms_with_alarm"] == 0 and w["resolved_today"] == 1 and w["resolved_week"] == 1
+    assert w["availability_week"] is not None and w["availability_week"] <= 100

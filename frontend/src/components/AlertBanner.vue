@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, fmtTime, type AlertsResponse, type OpenAlert } from '../api'
 
 /** Offene Alarme oben auf der Seite, mit Ton bei neuen unquittierten Alarmen. readonly = Wandanzeige. */
-const props = defineProps<{ readonly?: boolean }>()
+const props = defineProps<{ readonly?: boolean; compact?: boolean }>()
 const open = ref<OpenAlert[]>([])
 const error = ref('')
 let timer: number | undefined
@@ -35,6 +35,13 @@ async function enableSound() {
     soundOn.value = audio.state === 'running'
     if (soundOn.value) beep()
   } catch { soundOn.value = false }
+}
+
+function sinceText(ts: string) {
+  const min = Math.max(0, Math.round((Date.now() - Date.parse(ts)) / 60000))
+  if (min < 60) return `${min} min`
+  const h = Math.floor(min / 60)
+  return h < 24 ? `${h} h ${min % 60} min` : `${Math.floor(h / 24)} T ${h % 24} h`
 }
 
 let lastBeep = 0
@@ -72,11 +79,11 @@ onUnmounted(() => { window.clearInterval(timer); audio?.close() })
 
 <template>
   <div v-if="error" class="error">{{ error }}</div>
-  <div v-for="a in open" :key="a.room_id" class="alarm" :class="{ acked: a.ack_at }">
+  <div v-for="a in open" :key="a.room_id" class="alarm" :class="{ acked: a.ack_at, compact: props.compact }">
     <div class="alarm-head">
       <strong>{{ a.ack_at ? 'Quittiert' : 'Alarm' }}: {{ a.room_name }}</strong>
-      <span class="muted">{{ a.path }} · seit {{ fmtTime(a.since) }}</span>
-      <span v-if="a.ack_at" class="muted">· quittiert von {{ a.ack_by }}, {{ fmtTime(a.ack_at) }}</span>
+      <span class="muted">{{ a.path }} · seit {{ props.compact ? sinceText(a.since) : fmtTime(a.since) }}</span>
+      <span v-if="a.ack_at" class="muted">· quittiert von {{ a.ack_by }}<template v-if="!props.compact">, {{ fmtTime(a.ack_at) }}</template></span>
       <span style="margin-left: auto" />
       <RouterLink v-if="!props.readonly" :to="`/room/${a.room_id}`">Raum öffnen</RouterLink>
       <button v-if="!props.readonly && !a.ack_at" @click="ack(a)">Quittieren</button>

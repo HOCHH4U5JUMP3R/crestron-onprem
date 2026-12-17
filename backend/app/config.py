@@ -32,6 +32,8 @@ class Settings:
         self.public_url = os.environ.get("PUBLIC_URL", "").rstrip("/")
         # Schluessel fuer die Wandanzeige (#/wall?key=...): Uebersicht und Alarme ohne Anmeldung, nur lesen
         self.kiosk_key = os.environ.get("KIOSK_KEY", "")
+        # Zeitzone fuer Tages- und Wochengrenzen in Auswertungen
+        self.timezone = os.environ.get("TIMEZONE", "Europe/Berlin")
         self.crestron_username = os.environ.get("CRESTRON_USERNAME", "")
         self.crestron_password = os.environ.get("CRESTRON_PASSWORD", "")
         # Ein Teams-Rooms-PC gilt als offline, wenn der Agent so lange nichts gemeldet hat.

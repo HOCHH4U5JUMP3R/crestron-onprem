@@ -5,3 +5,4 @@ psycopg[binary]==3.2.*
 httpx==0.28.*
 cryptography==44.*
 itsdangerous==2.2.*
+tzdata>=2024.1

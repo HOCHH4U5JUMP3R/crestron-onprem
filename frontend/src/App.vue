@@ -1,11 +1,25 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api } from './api'
+import { api, type AlertsResponse } from './api'
 
 const route = useRoute()
 const router = useRouter()
 const showNav = computed(() => !route.meta.public)
+
+// Zahl der unquittierten Alarme im Menue
+const alarmCount = ref(0)
+let timer: number | undefined
+async function loadAlarms() {
+  if (!showNav.value) return
+  try {
+    const r = await api<AlertsResponse>('/api/alerts')
+    alarmCount.value = r.open.filter((a) => !a.ack_at).length
+  } catch { /* nicht angemeldet */ }
+}
+onMounted(() => { loadAlarms(); timer = window.setInterval(loadAlarms, 30000) })
+watch(() => route.fullPath, loadAlarms)
+onUnmounted(() => window.clearInterval(timer))
 
 async function logout() {
   await api('/api/logout', { method: 'POST' })
@@ -18,6 +32,7 @@ async function logout() {
     <strong class="brand">Crestron On-Premise</strong>
     <nav>
       <RouterLink to="/overview">Übersicht</RouterLink>
+      <RouterLink to="/alerts">Alarme<span v-if="alarmCount" class="count">{{ alarmCount }}</span></RouterLink>
       <RouterLink to="/rooms">Räume</RouterLink>
       <RouterLink to="/devices">Geräte</RouterLink>
       <RouterLink to="/inventory">Inventar</RouterLink>

@@ -1,18 +1,17 @@
 """Raumuebersicht und Auswertungen."""
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import current_user
-from ..config import settings
+from ..auth import current_user, viewer
 from ..db import get_db
 from ..models import Device, DeviceEvent, DeviceStatus, DeviceKind
 from ..schemas import RoomCell, RoomOverview
 from ..services import location_path, rooms, worst_status
 
-router = APIRouter(prefix="/api", tags=["Uebersicht"], dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/api", tags=["Uebersicht"])
 
 
 TOUCH_MODELS = ("TS-", "TSW-", "CCS-UC")
@@ -77,7 +76,7 @@ def _pc_cell(pcs: list[Device]) -> RoomCell:
     return RoomCell(state="online", text=text, device_id=pc.id)
 
 
-@router.get("/overview", response_model=list[RoomOverview])
+@router.get("/overview", response_model=list[RoomOverview], dependencies=[Depends(viewer)])
 def overview(db: Session = Depends(get_db)):
     result = []
     for room in rooms(db):
@@ -133,7 +132,7 @@ def _intervals(events: list[DeviceEvent], start: datetime, end: datetime, initia
     return total
 
 
-@router.get("/analytics")
+@router.get("/analytics", dependencies=[Depends(current_user)])
 def analytics(days: int = 7, db: Session = Depends(get_db)):
     """Verfuegbarkeit und Meetingzeit je Raum im gewaehlten Zeitraum."""
     days = max(1, min(days, 365))
@@ -162,7 +161,7 @@ def analytics(days: int = 7, db: Session = Depends(get_db)):
     return {"days": days, "rooms": out}
 
 
-@router.get("/inventory")
+@router.get("/inventory", dependencies=[Depends(current_user)])
 def inventory(db: Session = Depends(get_db)):
     rows = []
     for d in db.scalars(select(Device).order_by(Device.name)):
@@ -179,18 +178,3 @@ def inventory(db: Session = Depends(get_db)):
                          "model": disp.get("model", ""), "serial": disp.get("serial", ""), "mac": "",
                          "firmware": "", "hostname": f"an {d.name}", "ip": ""})
     return rows
-
-
-@router.post("/alerts/test")
-def alerts_test(db: Session = Depends(get_db)):
-    """Schickt eine Testnachricht in den Teams-Kanal."""
-    from ..alerts import send
-    if not settings.teams_webhook_url:
-        raise HTTPException(400, "TEAMS_WEBHOOK_URL ist nicht gesetzt")
-    payload = {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive",
-               "contentUrl": None, "content": {"type": "AdaptiveCard", "version": "1.2", "body": [
-                   {"type": "TextBlock", "text": "Testnachricht vom Crestron-Monitoring", "weight": "Bolder", "wrap": True},
-                   {"type": "TextBlock", "text": "Wenn du das liest, kommen Alarme in diesem Kanal an.", "wrap": True}]}}]}
-    if not send(payload):
-        raise HTTPException(502, "Teams hat die Nachricht nicht angenommen, Details im Server-Log (docker compose logs app)")
-    return {"ok": True}

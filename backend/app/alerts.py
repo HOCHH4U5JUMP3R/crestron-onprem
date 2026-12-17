@@ -1,10 +1,11 @@
-"""Alarme in einen Teams-Kanal.
+"""Alarme: Alarmliste im Webinterface, optional zusaetzlich in einen Teams-Kanal.
 
 Nach jedem Collector-Durchlauf wird pro Raum zusammengestellt, welche Probleme gerade bestehen:
 Geraet offline (z. B. Agent meldet sich nicht), Teams-Rooms-App laeuft nicht, Geraet fehlt
 (Kamera, Mikrofon, Lautsprecher, Displays, Touchpanel, AirMedia). Besteht ein Problem laenger als
-ALERT_DELAY, geht eine Nachricht an den Kanal; aendert sich die Liste, eine Aktualisierung; sind alle
-Probleme weg, eine Entwarnung. Raeume ohne Probleme bleiben stumm.
+ALERT_DELAY, wird ein Alarm ausgeloest; aendert sich die Liste, eine Aktualisierung; sind alle
+Probleme weg, eine Entwarnung. Alles landet im Verlauf (alert_events). Ist TEAMS_WEBHOOK_URL gesetzt,
+geht dieselbe Meldung als Karte in den Kanal.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import AlertState, DeviceStatus, utcnow
+from .models import AlertEvent, AlertState, DeviceStatus, utcnow
 from .services import location_path, rooms
 
 log = logging.getLogger("alerts")
@@ -70,38 +71,53 @@ def send(payload: dict) -> bool:
         return False
 
 
+def _aware(ts: datetime) -> datetime:
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
 def evaluate(db: Session, now: datetime | None = None, sender=send) -> int:
-    """Prueft alle Raeume und verschickt faellige Nachrichten. Gibt die Zahl der Nachrichten zurueck."""
-    if not settings.teams_webhook_url:
-        return 0
+    """Prueft alle Raeume, fuehrt Alarmliste und Verlauf und verschickt faellige Teams-Nachrichten.
+
+    Gibt die Zahl der neuen Ereignisse (ausgeloest, geaendert, behoben) zurueck.
+    """
     now = now or utcnow()
     delay = timedelta(seconds=settings.alert_delay)
+    webhook = bool(settings.teams_webhook_url)
     states = {s.room_id: s for s in db.scalars(select(AlertState))}
-    sent = 0
+    events = 0
     for room in rooms(db):
         current = room_problems(room)
         state = states.pop(room.id, None)
         if current:
             if state is None:
-                state = AlertState(room_id=room.id, problems=current, since=now, sent_at=None)
+                state = AlertState(room_id=room.id, problems=current, since=now, ack_by="", notify_pending=False)
                 db.add(state)
-            since = state.since if state.since.tzinfo else state.since.replace(tzinfo=timezone.utc)
-            if state.sent_at is None:
+            title = f"Problem in {room.name}"
+            if state.raised_at is None:
                 state.problems = current
-                if now - since >= delay and sender(_card(f"Problem in {room.name}", "Attention", room, current, since)):
-                    state.sent_at = now
-                    sent += 1
+                if now - _aware(state.since) >= delay:
+                    state.raised_at = now
+                    state.notify_pending = webhook
+                    db.add(AlertEvent(ts=now, room_id=room.id, room_name=room.name, kind="raised", problems=current))
+                    events += 1
             elif state.problems != current:
-                if sender(_card(f"Geändert: {room.name}", "Warning", room, current, since)):
-                    state.problems = current
-                    state.sent_at = now
-                    sent += 1
+                state.problems = current
+                state.ack_at, state.ack_by = None, ""     # neues Problem: wieder unquittiert
+                state.notify_pending = webhook
+                title = f"Geändert: {room.name}"
+                db.add(AlertEvent(ts=now, room_id=room.id, room_name=room.name, kind="changed", problems=current))
+                events += 1
+            if state.notify_pending and webhook:
+                if sender(_card(title, "Attention", room, state.problems, _aware(state.since))):
+                    state.notify_pending = False
         elif state is not None:
-            if state.sent_at is None or sender(_card(f"Behoben: {room.name}", "Good", room, [], None)):
-                if state.sent_at is not None:
-                    sent += 1
-                db.delete(state)
+            if state.raised_at is not None:
+                db.add(AlertEvent(ts=now, room_id=room.id, room_name=room.name, kind="resolved", problems=[]))
+                events += 1
+                if webhook:
+                    sender(_card(f"Behoben: {room.name}", "Good", room, [], None))
+            db.delete(state)
     for orphan in states.values():   # Raum geloescht
         db.delete(orphan)
     db.commit()
-    return sent
+    return events

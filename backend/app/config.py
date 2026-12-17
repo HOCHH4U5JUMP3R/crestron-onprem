@@ -30,6 +30,8 @@ class Settings:
         self.alert_delay = int(os.environ.get("ALERT_DELAY", "300"))
         # Adresse des Webinterfaces fuer den Link in der Nachricht, z. B. http://crestron-mgmt
         self.public_url = os.environ.get("PUBLIC_URL", "").rstrip("/")
+        # Schluessel fuer die Wandanzeige (#/wall?key=...): Uebersicht und Alarme ohne Anmeldung, nur lesen
+        self.kiosk_key = os.environ.get("KIOSK_KEY", "")
         self.crestron_username = os.environ.get("CRESTRON_USERNAME", "")
         self.crestron_password = os.environ.get("CRESTRON_PASSWORD", "")
         # Ein Teams-Rooms-PC gilt als offline, wenn der Agent so lange nichts gemeldet hat.

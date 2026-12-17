@@ -105,7 +105,7 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
 
     problems = []
     if body.mtr_app_running is False:
-        problems.append("Teams-Rooms-App laeuft nicht")
+        problems.append("Teams-Rooms-App läuft nicht")
     bad = [p.name for p in body.peripherals if p.status and p.status.upper() not in ("OK", "UNKNOWN")]
     if bad:
         problems.append("Peripherie mit Fehler: " + ", ".join(bad[:5]))

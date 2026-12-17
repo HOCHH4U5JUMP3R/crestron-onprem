@@ -272,7 +272,7 @@ def test_agent_enroll_with_shared_key(logged_in, monkeypatch):
     assert len([x for x in c.get("/api/devices").json() if x["kind"] == "mtr_pc"]) == 1
 
 
-def test_teams_alerts_delay_update_and_resolve(logged_in, monkeypatch):
+def test_alerts_list_teams_ack_and_kiosk(logged_in, monkeypatch):
     from datetime import timedelta
 
     from app.alerts import evaluate
@@ -282,34 +282,57 @@ def test_teams_alerts_delay_update_and_resolve(logged_in, monkeypatch):
 
     monkeypatch.setattr(settings, "teams_webhook_url", "https://example.invalid/hook")
     monkeypatch.setattr(settings, "alert_delay", 300)
+    monkeypatch.setattr(settings, "kiosk_key", "wand")
     c = logged_in
     room = _room(c)
     pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
     token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
     h = {"X-Agent-Token": token}
     sent = []
+    ok = {"v": True}
 
     def report(**kw):
         c.post("/api/agent/report", headers=h, json={"mtr_app_running": True, **kw})
 
     def run(minutes):
         with SessionLocal() as db:
-            return evaluate(db, now=utcnow() + timedelta(minutes=minutes), sender=lambda p: sent.append(p) or True)
+            return evaluate(db, now=utcnow() + timedelta(minutes=minutes),
+                            sender=lambda p: (sent.append(p), ok["v"])[1])
 
     report(mtr_app_running=False, disk_free_gb=3.0)
-    assert run(0) == 0                     # noch innerhalb der Verzoegerung
-    assert run(6) == 1                     # jetzt Alarm
-    text = str(sent[-1])
-    assert "Teams-Rooms-App" in text and "Speicher" not in text
-    assert run(7) == 0                     # keine Wiederholung
-    report(mtr_app_running=False, expect_audio_video=True, mtr_hardware={"Camera": "Unhealthy"})
-    assert run(8) == 1 and "Kamera" in str(sent[-1]) and "Geändert" in str(sent[-1])
-    report()
-    assert run(9) == 1 and "Behoben" in str(sent[-1])
-    assert run(10) == 0
+    assert run(0) == 0 and c.get("/api/alerts").json()["open"] == []   # noch innerhalb der Verzoegerung
+    ok["v"] = False                                    # Teams nicht erreichbar
+    assert run(6) == 1
+    a = c.get("/api/alerts").json()
+    assert len(a["open"]) == 1 and "Teams-Rooms-App" in a["open"][0]["problems"][0]
+    assert not any("Speicher" in p for p in a["open"][0]["problems"])
+    ok["v"] = True
+    assert run(7) == 0 and len(sent) == 2               # Teams-Versand wiederholt, kein neues Ereignis
+    assert run(8) == 0 and len(sent) == 2
 
-    # kurzer Aussetzer unter der Verzoegerung: gar keine Nachricht
+    # Quittieren nur angemeldet; Wandanzeige darf lesen, aber nicht quittieren
+    c.cookies.clear()
+    assert c.get("/api/alerts").status_code == 401
+    assert c.get("/api/alerts", headers={"X-Kiosk-Key": "falsch"}).status_code == 401
+    assert c.get("/api/alerts", headers={"X-Kiosk-Key": "wand"}).status_code == 200
+    assert c.get("/api/overview", headers={"X-Kiosk-Key": "wand"}).status_code == 200
+    assert c.post(f"/api/alerts/{room['id']}/ack", headers={"X-Kiosk-Key": "wand"}).status_code == 401
+    assert c.get("/api/devices", headers={"X-Kiosk-Key": "wand"}).status_code == 401
+    c.post("/api/login", json={"username": "admin", "password": "admin-passwort-123"})
+    assert c.post(f"/api/alerts/{room['id']}/ack").status_code == 200
+    assert c.get("/api/alerts").json()["open"][0]["ack_by"] == "admin"
+
+    # neues Problem: wieder unquittiert, Aktualisierung in Teams
+    report(mtr_app_running=False, expect_audio_video=True, mtr_hardware={"Camera": "Unhealthy"})
+    assert run(9) == 1 and "Geändert" in str(sent[-1])
+    assert c.get("/api/alerts").json()["open"][0]["ack_at"] is None
+    report()
+    assert run(10) == 1 and "Behoben" in str(sent[-1])
+    hist = c.get("/api/alerts").json()
+    assert hist["open"] == [] and [e["kind"] for e in hist["history"]][:4] == ["resolved", "changed", "ack", "raised"]
+
+    # kurzer Aussetzer unter der Verzoegerung: kein Alarm
     report(mtr_app_running=False)
     assert run(11) == 0
     report()
-    assert run(12) == 0 and len(sent) == 3
+    assert run(12) == 0 and c.get("/api/alerts").json()["open"] == []

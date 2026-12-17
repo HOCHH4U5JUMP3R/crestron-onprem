@@ -88,21 +88,41 @@ Tägliche Sicherung der Datenbank, z. B. per Cron in der VM auf ein Netzlaufwerk
 docker compose exec -T db pg_dump -U crestron crestron | gzip > /mnt/backup/crestron-$(date +%F).sql.gz
 ```
 
-## Alarme in Teams
+## Alarme
 
 Nach jedem Durchlauf (jede Minute) prüft der Server pro Raum: Gerät offline (z. B. Agent meldet sich nicht),
 Teams-Rooms-App läuft nicht, Gerät fehlt (Kamera, Mikrofon, Lautsprecher, Displays, Touchpanel, AirMedia).
-Besteht ein Problem länger als `ALERT_DELAY` (Standard 5 Minuten), geht eine Karte in den Teams-Kanal. Ändert sich
-die Liste der Probleme, kommt eine Aktualisierung, sind alle behoben, eine Entwarnung. Kurze Aussetzer bleiben stumm.
-Wenig Speicher löst keinen Alarm aus. Räume ohne Zuordnung („Ohne Raum“) werden nicht gemeldet.
+Besteht ein Problem länger als `ALERT_DELAY` (Standard 5 Minuten), wird ein **Alarm** ausgelöst. Kurze Aussetzer
+bleiben stumm. Wenig Speicher löst keinen Alarm aus, Räume ohne Zuordnung („Ohne Raum“) werden nicht gemeldet.
 
-1. **Webhook in Teams anlegen:** im Kanal (z. B. „Test-Videokonference“) → `…` → **Workflows** → Vorlage
-   „Beim Empfang einer Webhookanfrage in einem Kanal posten“ → Team und Kanal wählen → Adresse kopieren.
-   Der Workflow gehört dem Konto, das ihn anlegt; am besten ein Funktionskonto verwenden.
-2. In `.env` eintragen: `TEAMS_WEBHOOK_URL='<Adresse>'` und `PUBLIC_URL=http://<Win11-Rechner>`.
-   Kommt der Server nur über einen Proxy ins Internet, zusätzlich `HTTPS_PROXY=http://<proxy>:<port>`.
-3. `docker compose up -d`, dann in der Übersicht unten **Testnachricht senden**.
-   Kommt nichts an: `docker compose logs app | grep -i webhook`.
+- Offene Alarme stehen als rote Kästen oben in der **Übersicht**, unter **Alarme** zusätzlich der Verlauf
+  (ausgelöst, geändert, behoben, quittiert). Das Menü zeigt die Zahl der unquittierten Alarme.
+- **Quittieren** heißt: gesehen, jemand kümmert sich. Der Kasten wird gelb, der Ton hört auf. Kommt im selben Raum
+  ein neues Problem dazu, ist der Alarm wieder unquittiert.
+- Bei einem neuen Alarm spielt die Seite einen Ton, danach alle 5 Minuten, solange etwas unquittiert ist.
+  Browser spielen Töne erst nach einem Klick ab: einmal auf „Ton für Alarme einschalten“ klicken.
+
+### Wandanzeige
+
+Für den Monitor im Büro gibt es eine Ansicht ohne Menü und ohne Anmeldung, nur lesend:
+
+1. In `.env` `KIOSK_KEY=<zufälliger Wert>` setzen (`openssl rand -hex 16`), `docker compose up -d`.
+2. Auf dem Win11-Rechner Edge im Vollbild starten, mit Ton ohne Klick:
+   ```
+   "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk "http://localhost/#/wall?key=<KIOSK_KEY>" --edge-kiosk-type=fullscreen --autoplay-policy=no-user-gesture-required --no-first-run
+   ```
+   Als Verknüpfung in `shell:startup` ablegen, dann startet die Anzeige nach der Anmeldung von selbst.
+   Beenden mit Alt+F4.
+
+Der Schlüssel erlaubt nur das Lesen von Übersicht und Alarmen; Quittieren und alles andere braucht eine Anmeldung.
+
+### Optional: Teams-Kanal
+
+Ist ein Teams-Workflow freigegeben, gehen dieselben Meldungen zusätzlich als Karte in einen Kanal:
+im Kanal → `…` → **Workflows** → „Beim Empfang einer Webhookanfrage in einem Kanal posten“ → Adresse kopieren,
+in `.env` `TEAMS_WEBHOOK_URL='<Adresse>'` und `PUBLIC_URL=http://<Win11-Rechner>` setzen (ggf. `HTTPS_PROXY`),
+`docker compose up -d`, dann unter **Alarme** „Testnachricht senden“. Der Workflow gehört dem Konto, das ihn
+anlegt; am besten ein Funktionskonto. Ist Teams nicht erreichbar, wird die Nachricht im nächsten Durchlauf wiederholt.
 
 ## Agent auf den Teams-Rooms-PCs
 

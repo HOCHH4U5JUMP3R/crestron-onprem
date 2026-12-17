@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import models  # noqa: F401  (Tabellen registrieren)
-from .api import agent, auth, devices, locations, overview
+from .api import agent, alerts, auth, devices, locations, overview
 from .auth import ensure_admin
 from .config import settings
 from .db import Base, SessionLocal, engine
@@ -37,7 +37,7 @@ app = FastAPI(title="Crestron On-Premise", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key or "unset", session_cookie="cop_session",
                    same_site="strict", https_only=settings.cookie_secure, max_age=12 * 3600)
 
-for r in (auth.router, locations.router, devices.router, agent.router, overview.router):
+for r in (auth.router, locations.router, devices.router, agent.router, overview.router, alerts.router):
     app.include_router(r)
 
 

@@ -1,3 +1,5 @@
+import hmac
+
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,6 +16,14 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Nicht angemeldet")
     return user
+
+
+def viewer(request: Request, db: Session = Depends(get_db)) -> User | None:
+    """Angemeldeter Benutzer oder die Wandanzeige mit KIOSK_KEY (nur lesend, nur fuer GET)."""
+    key = request.headers.get("x-kiosk-key", "")
+    if key and settings.kiosk_key and request.method == "GET" and hmac.compare_digest(key, settings.kiosk_key):
+        return None
+    return current_user(request, db)
 
 
 def ensure_admin(db: Session) -> None:

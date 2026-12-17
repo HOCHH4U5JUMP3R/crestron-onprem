@@ -37,7 +37,7 @@ Touchpanel, AirMedia ──(Autodiscovery UDP 41794, CresNext HTTPS, im selben S
 Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(VirtualBox NAT)──> VM mit dem Server
 ```
 
-- Über Netzgrenzen läuft nur **PC → Server, TCP 80**. Pro Standort braucht es dafür eine Firewall-Freigabe
+- Über Netzgrenzen läuft nur **PC → Server, TCP 80** (HTTP, unverschlüsselt; siehe „Bekannte Grenzen“). Pro Standort braucht es dafür eine Firewall-Freigabe
   von den Konferenz-Subnetzen zum Win11-Rechner.
 - Der Win11-Rechner braucht eine Adresse, die sich nicht ändert: DHCP-Reservierung und am besten ein DNS-Name.
   Den tragen die Agents als `-ServerUrl` ein.
@@ -64,7 +64,8 @@ Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(Virt
    git clone https://github.com/HOCHH4U5JUMP3R/crestron-onprem.git
    cd crestron-onprem
    cp .env.example .env
-   nano .env    # DB_PASSWORD, APP_SECRET (openssl rand -hex 32), ADMIN_PASSWORD und das Crestron-Admin-Konto setzen
+   nano .env    # DB_PASSWORD, APP_SECRET (openssl rand -hex 32), ADMIN_PASSWORD, AGENT_ENROLL_KEY
+                # und das Crestron-Admin-Konto setzen
    ```
 4. **Starten:**
    ```bash
@@ -75,18 +76,42 @@ Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(Virt
    mit `HTTP_PORT` in `.env` einstellen. Ist auf der VM die Firewall aktiv: `sudo ufw allow 80/tcp`.
 5. **Updates:** `git pull && docker compose up -d --build`
 
+## Betrieb
+
 ### Win11-Rechner als Host
 
-- Energiesparmodus und Ruhezustand ausschalten, Neustarts durch Windows Update auf die Nacht legen.
-- VM beim Hochfahren automatisch headless starten, z. B. per Aufgabenplanung beim Systemstart:
-  `"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" startvm "crestron-onprem" --type headless`
+- Energiesparmodus und Ruhezustand auf „Nie“. Unter Windows Update die Nutzungszeit setzen, damit Neustarts
+  nachts passieren.
+- **VM startet und stoppt mit Windows:** auf dem Win11-Rechner als Administrator, angemeldet als der Benutzer,
+  dem die VM gehört:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\tools\host-vm-autostart.ps1 -VmName <Name der VM>
+  ```
+  Das legt zwei geplante Aufgaben an: **CrestronOnPrem-VM-Start** startet die VM eine Minute nach dem Hochfahren
+  ohne Fenster, **CrestronOnPrem-VM-Stop** fährt sie sauber herunter, sobald Windows neu startet oder
+  ausgeschaltet wird. Das Passwort des Kontos wird einmal abgefragt und in der Aufgabenplanung gespeichert
+  (bei Passwortänderung das Skript erneut ausführen). In der VM starten die Container danach von selbst.
 
 ### Datensicherung
 
-Tägliche Sicherung der Datenbank, z. B. per Cron in der VM auf ein Netzlaufwerk:
+`deploy/backup.sh` sichert die Datenbank (`pg_dump`) und die `.env` nach `BACKUP_DIR` und löscht
+Sicherungen, die älter als `BACKUP_KEEP_DAYS` sind. Täglich um 02:30 per Cron einrichten:
 ```bash
-docker compose exec -T db pg_dump -U crestron crestron | gzip > /mnt/backup/crestron-$(date +%F).sql.gz
+./deploy/install-backup.sh
+./deploy/backup.sh          # einmal von Hand testen
 ```
+Ziel sollte ein Netzlaufwerk sein, damit die Sicherung einen Ausfall des Win11-Rechners übersteht, z. B.:
+```bash
+sudo apt install -y cifs-utils
+sudo mkdir -p /mnt/backup
+printf 'username=<Dienstkonto>\npassword=<Passwort>\ndomain=<DOMÄNE>\n' | sudo tee /root/.smb-backup >/dev/null
+sudo chmod 600 /root/.smb-backup
+echo '//<Server>/<Freigabe>/crestron /mnt/backup cifs credentials=/root/.smb-backup,uid=1000,gid=1000,file_mode=0600,dir_mode=0700,_netdev 0 0' | sudo tee -a /etc/fstab
+sudo mount -a
+```
+Die `.env`-Sicherung enthält alle Passwörter und Schlüssel: Das Netzlaufwerk darf nur für Admins lesbar sein.
+Wiederherstellen: `./deploy/restore.sh /mnt/backup/crestron-<Datum>.dump`. Den Ablauf einmal testen,
+z. B. auf einer zweiten VM.
 
 ## Agent auf den Teams-Rooms-PCs
 
@@ -195,6 +220,7 @@ Ohne `DATABASE_URL` nutzt das Backend eine lokale SQLite-Datei, im Betrieb Postg
 
 ## Bekannte Grenzen
 
-- Das Webinterface läuft vorerst über HTTP im VLAN. HTTPS mit einem Zertifikat der internen PKI ist der nächste Schritt.
 - Tabellen werden beim Start angelegt; für spätere Änderungen am Datenmodell kommen Migrationen (Alembic) dazu.
 - Firmware-Updates und Konfiguration der Geräte sind noch nicht enthalten.
+- Die Verbindung läuft per HTTP und ist nicht verschlüsselt. Wer im Netz mitlesen kann, sieht Anmeldedaten
+  des Webinterfaces, die Agent-Schlüssel und das Crestron-Admin-Konto, das der Server an die Agents gibt.

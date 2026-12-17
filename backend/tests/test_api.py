@@ -270,3 +270,22 @@ def test_agent_enroll_with_shared_key(logged_in, monkeypatch):
     assert r2["device_id"] == dev_id and r2["token"] != t1
     assert c.post("/api/agent/report", json={}, headers={"X-Agent-Token": t1}).status_code == 401
     assert len([x for x in c.get("/api/devices").json() if x["kind"] == "mtr_pc"]) == 1
+
+
+def test_overview_cells(logged_in):
+    c = logged_in
+    monkeypatch.setattr(settings, "agent_enroll_key", "")
+    assert c.post("/api/agent/enroll", json={"hostname": "A-AS1000150"}, headers={"X-Enroll-Key": "x"}).status_code == 401
+    monkeypatch.setattr(settings, "agent_enroll_key", "gemeinsam")
+    assert c.post("/api/agent/enroll", json={"hostname": "A-AS1000150"}, headers={"X-Enroll-Key": "falsch"}).status_code == 401
+    r = c.post("/api/agent/enroll", json={"hostname": "A-AS1000150", "serial": "2624OMA20173", "mac": "AA-BB-CC-DD-EE-01"},
+               headers={"X-Enroll-Key": "gemeinsam"}).json()
+    t1, dev_id = r["token"], r["device_id"]
+    assert c.post("/api/agent/report", json={"mtr_app_running": True}, headers={"X-Agent-Token": t1}).status_code == 200
+    d = c.get(f"/api/devices/{dev_id}").json()
+    assert d["kind"] == "mtr_pc" and d["room_id"] is None and d["serial"] == "2624OMA20173"
+    # erneute Anmeldung (z. B. Neuinstallation): gleicher PC, neuer Schluessel, alter ungueltig
+    r2 = c.post("/api/agent/enroll", json={"hostname": "a-as1000150"}, headers={"X-Enroll-Key": "gemeinsam"}).json()
+    assert r2["device_id"] == dev_id and r2["token"] != t1
+    assert c.post("/api/agent/report", json={}, headers={"X-Agent-Token": t1}).status_code == 401
+    assert len([x for x in c.get("/api/devices").json() if x["kind"] == "mtr_pc"]) == 1

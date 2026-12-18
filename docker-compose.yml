@@ -36,6 +36,10 @@ services:
       CRESTRON_USERNAME: ${CRESTRON_USERNAME:-}
       CRESTRON_PASSWORD: ${CRESTRON_PASSWORD:-}
       AGENT_TIMEOUT: ${AGENT_TIMEOUT:-300}
+      TIMEZONE: ${TIMEZONE:-Europe/Berlin}
+      WORK_START: ${WORK_START:-7}
+      WORK_END: ${WORK_END:-18}
+      WORK_DAYS: ${WORK_DAYS:-1,2,3,4,5}
     ports:
       - "${HTTP_PORT:-80}:8000"
 

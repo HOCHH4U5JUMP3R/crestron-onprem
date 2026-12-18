@@ -103,7 +103,8 @@ def wallboard(db: Session = Depends(get_db)):
             continue
         local_day = (week_start_local + timedelta(days=i)).date()
         wb = datetime.combine(local_day, time(settings.work_start), tz).astimezone(now.tzinfo)
-        we = min(datetime.combine(local_day, time(settings.work_end), tz).astimezone(now.tzinfo), now)
+        end_day, end_hour = (local_day + timedelta(days=1), 0) if settings.work_end >= 24 else (local_day, settings.work_end)
+        we = min(datetime.combine(end_day, time(end_hour), tz).astimezone(now.tzinfo), now)
         if we > wb:
             work.append((wb, we))
     work_seconds = sum((we - wb).total_seconds() for wb, we in work)

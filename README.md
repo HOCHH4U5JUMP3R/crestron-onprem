@@ -1,269 +1,497 @@
 # Crestron On-Premise
 
-Selbst gehostete Verwaltung für die Crestron-Teams-Rooms-Räume im Unternehmensnetz:
-Geräteverwaltung, Monitoring, Raumverwaltung, Inventar und Auswertungen. Alle Daten bleiben im eigenen Netz.
+Selbst gehostetes Monitoring für Konferenzräume mit Microsoft Teams Rooms auf Crestron-Hardware. Es ersetzt die
+wichtigsten Funktionen der XiO Cloud: Geräteverwaltung, Monitoring, Raumverwaltung, Inventar, Auswertung und
+Alarme. Alle Daten bleiben im Unternehmensnetz.
 
-> **Stand:** erstes Grundgerüst. Die Abfragen an Crestron-Geräte (CresNext-API) und Samsung-Displays (MDC)
-> sind nach Herstellerdoku umgesetzt, aber noch nicht an echten Geräten getestet. Das passiert im Testraum.
+![Übersicht im Webinterface](docs/images/uebersicht.png)
 
-## Aufbau
+![Wandanzeige für den Bürobildschirm](docs/images/wandanzeige.png)
 
-| Teil | Ordner | Aufgabe |
-| --- | --- | --- |
-| Backend | `backend/` | Python/FastAPI: API, Login, Datenmodell, Collector |
-| Collector | `backend/app/collector/` | fragt die Geräte zyklisch ab: Ping, Samsung MDC (Port 1515), Crestron CresNext-API (HTTPS) |
-| Webinterface | `frontend/` | Vue/TypeScript: Übersicht, Räume, Geräte, Inventar, Auswertung, Benutzer |
-| Agent | `agent/` | PowerShell-Skript für die Teams-Rooms-PCs: Teams-App, Meeting aktiv, USB-Peripherie, Windows-Zustand |
-| Werkzeuge | `tools/` | `port-test.ps1` prüft, welche Ports im Testraum offen sind |
+## Inhalt
 
-Gerätetypen im System:
+- [Was das System kann](#was-das-system-kann)
+- [So funktioniert es](#so-funktioniert-es)
+- [Einrichtung des Servers](#einrichtung-des-servers)
+- [Einrichtung der Teams-Rooms-PCs](#einrichtung-der-teams-rooms-pcs)
+- [Konfiguration (.env)](#konfiguration-env)
+- [Konfiguration des Agents](#konfiguration-des-agents)
+- [Webinterface](#webinterface)
+- [Betrieb](#betrieb)
+- [Fehlersuche](#fehlersuche)
+- [Bekannte Grenzen](#bekannte-grenzen)
+- [Projektstruktur und Entwicklung](#projektstruktur-und-entwicklung)
 
-| Typ | Für | Abfrage |
-| --- | --- | --- |
-| Crestron (CresNext-API) | Touchpanels TS-1070/TS-1080, AirMedia AM-3100/3200 | Der Agent im Raum findet die Geräte per Autodiscovery und fragt sie per HTTPS ab (Modell, Seriennummer, MAC, Firmware). Von Hand mit IP angelegte Geräte fragt der Server selbst ab |
-| Teams-Rooms-PC (Agent) | CCC-110-T, CCC-120-T, UC-Engine | Agent meldet sich jede Minute, inkl. USB-Peripherie und der per HDMI angeschlossenen Displays |
-| Samsung-Display (MDC) | Samsung-Displays **mit** Netzwerkanschluss | TCP 1515: Ein/Aus, Seriennummer, Firmware, Modell, Temperatur. Bei euch derzeit nicht genutzt |
-| Nur Ping | alles andere im Netz | Erreichbarkeit |
-| Nur Inventar | Zubehör ohne Netz, z. B. AM-TX3-100 | keine Abfrage |
+## Was das System kann
 
-## Netzwerk: eine Verbindung pro Raum
+- **Übersicht:** eine Zeile pro Raum mit Ampeln für PC, Touchpanel, AirMedia, Kamera, Mikrofon, Lautsprecher und
+  Displays, dazu Meeting-Status, Laufzeit und freier Speicher des PCs
+- **Raumseite:** alle Geräte eines Raums, aktuelle Probleme und die letzten Meetings
+- **Inventar:** Modell, Seriennummer, MAC-Adresse und Firmware jedes Geräts, Änderungen werden protokolliert
+- **Meeting-Erkennung:** über den Anrufstatus der Teams-Rooms-App, sekundengenau, auch für kurze Meetings
+- **Alarme:** bei Ausfällen und fehlenden Geräten, mit Quittieren, Verlauf und Ton, optional zusätzlich in einen
+  Teams-Kanal
+- **Wandanzeige:** Vollbild-Dashboard für einen Bildschirm im Büro, ohne Anmeldung, nur lesend
+- **Auswertung:** Verfügbarkeit, Auslastung und meistgenutzte Räume
 
-Die Räume liegen an mehreren Standorten in verschiedenen Subnetzen (z. B. 10.7.154.x, 10.43.141.x), und die
-Geräte haben keine festen IP-Adressen. Deshalb fragt der Server die Geräte nicht selbst ab, sondern der Agent
-auf dem Teams-Rooms-PC erledigt das in seinem Raum und meldet alles an den Server:
+## So funktioniert es
 
 ```
-Touchpanel, AirMedia ──(Autodiscovery UDP 41794, CresNext HTTPS, im selben Subnetz)──> Agent auf dem PC
-Agent auf dem PC ──(HTTP 80, später HTTPS)──> Win11-Rechner ──(VirtualBox NAT)──> VM mit dem Server
+ Raum (beliebiges Subnetz)                         Server-PC (Windows 11)
+┌──────────────────────────────────┐              ┌──────────────────────────────────┐
+│ Touchpanel, AirMedia             │              │  VirtualBox-VM (Ubuntu, NAT)     │
+│        ▲ Autodiscovery, CresNext │   HTTP 80    │  ┌────────────────────────────┐  │
+│        │                         │ ───────────► │  │ Webinterface + API         │  │
+│ Teams-Rooms-PC mit Agent         │              │  │ Datenbank (PostgreSQL)     │  │
+│  Teams-Status, Kamera, Audio,    │              │  │ Überwachung und Alarme     │  │
+│  Displays, Laufzeit, Speicher    │              │  └────────────────────────────┘  │
+└──────────────────────────────────┘              └──────────────────────────────────┘
 ```
 
-- Über Netzgrenzen läuft nur **PC → Server, TCP 80** (HTTP, unverschlüsselt; siehe „Bekannte Grenzen“). Pro Standort braucht es dafür eine Firewall-Freigabe
-  von den Konferenz-Subnetzen zum Win11-Rechner.
-- Der Win11-Rechner braucht eine Adresse, die sich nicht ändert: DHCP-Reservierung und am besten ein DNS-Name.
-  Den tragen die Agents als `-ServerUrl` ein.
-- Die VM hängt per **NAT** am Win11-Rechner und braucht keine eigene Freigabe im Netz (NAC).
+- Auf jedem **Teams-Rooms-PC** (CCC, UC-Engine) läuft ein PowerShell-Agent als geplante Aufgabe. Er meldet jede
+  Minute den Zustand des PCs und der angeschlossenen Geräte an den Server.
+- Der Agent findet **Touchpanel und AirMedia** selbst im Netz seines Raums und fragt sie über die lokale
+  CresNext-API ab. Der Server muss die Raum-Netze deshalb nicht erreichen.
+- Über Netzgrenzen läuft nur eine Verbindung: **vom PC zum Server, TCP 80**. Pro Standort genügt eine
+  Firewall-Freigabe.
+- Geräte werden an Seriennummer und MAC-Adresse erkannt. Wechselnde IP-Adressen sind kein Problem.
+- Der **Server** läuft als Docker-Anwendung in einer VirtualBox-VM auf einem Windows-11-PC. Die VM hängt per NAT
+  am PC und braucht keine eigene Netzwerkfreigabe.
 
-## Installation auf der VirtualBox-VM
+## Einrichtung des Servers
 
-1. **VM anlegen** auf dem Win11-Rechner: Ubuntu Server 24.04, 4 vCPU, 8–16 GB RAM, 100 GB Platte.
-   Netzwerk: Adapter 1 an **NAT**, unter Erweitert → Port-Weiterleitung eine Regel TCP, Host-Port 80, Gast-Port 80
-   (IP-Felder leer lassen). Auf dem Win11-Rechner Port 80 eingehend freigeben (PowerShell als Administrator):
+### Voraussetzungen
+
+- Windows-11-PC, der dauerhaft läuft, mit mindestens 4 Kernen, 16 GB RAM und 120 GB freiem Speicher
+- VirtualBox und ein ISO-Abbild von Ubuntu Server 24.04 LTS
+- Eine feste Adresse für den PC: DHCP-Reservierung, am besten mit DNS-Namen
+- Firewall-Freigabe TCP 80 von den Netzen der Teams-Rooms-PCs und der Admin-Arbeitsplätze zum PC
+
+### Schritt 1: Windows-PC vorbereiten
+
+1. Energieoptionen: Energiesparmodus und Ruhezustand auf „Nie“.
+2. Windows Update: Nutzungszeit so einstellen, dass Neustarts nachts passieren.
+3. Port 80 in der Windows-Firewall freigeben (PowerShell als Administrator):
    ```powershell
    New-NetFirewallRule -DisplayName 'Crestron OnPrem' -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow
    ```
-   Auf Rechnern, deren Firewall per Gruppenrichtlinie verwaltet wird, wirken lokale Regeln oft nicht
-   (`Get-NetFirewallProfile -PolicyStore ActiveStore` zeigt `AllowLocalFirewallRules`). Dann muss die Freigabe
-   über die Gruppenrichtlinie kommen.
-2. **Docker installieren** (in der VM):
-   ```bash
-   curl -fsSL https://get.docker.com | sudo sh
-   sudo usermod -aG docker $USER   # danach neu anmelden
-   ```
-3. **Code holen und konfigurieren:**
-   ```bash
-   git clone https://github.com/HOCHH4U5JUMP3R/crestron-onprem.git
-   cd crestron-onprem
-   cp .env.example .env
-   nano .env    # DB_PASSWORD, APP_SECRET (openssl rand -hex 32), ADMIN_PASSWORD, AGENT_ENROLL_KEY
-                # und das Crestron-Admin-Konto setzen
-   ```
-4. **Starten:**
-   ```bash
-   docker compose up -d --build
-   ```
-   Danach im Browser `http://<Win11-Rechner>` öffnen und mit `ADMIN_USERNAME`/`ADMIN_PASSWORD` anmelden.
-   Unter „Benutzer“ das zweite Konto anlegen. Der Dienst läuft auf Port 80; ein anderer Port lässt sich
-   mit `HTTP_PORT` in `.env` einstellen. Ist auf der VM die Firewall aktiv: `sudo ufw allow 80/tcp`.
-5. **Updates:** `git pull && docker compose up -d --build`
+   Wird die Firewall per Gruppenrichtlinie verwaltet, wirken lokale Regeln oft nicht. Dann muss die Freigabe über
+   die Gruppenrichtlinie kommen.
 
-## Betrieb
+### Schritt 2: VM anlegen
 
-### Win11-Rechner als Host
+1. In VirtualBox eine neue VM anlegen: Ubuntu Server 24.04, 4 CPUs (nicht mehr als echte Kerne), 8–16 GB RAM,
+   100 GB Festplatte.
+2. Unter **System → Beschleunigung** Paravirtualisierung auf **KVM** stellen.
+3. Unter **Netzwerk → Adapter 1**: angeschlossen an **NAT**. Unter **Erweitert → Port-Weiterleitung** eine Regel
+   anlegen: Protokoll TCP, Host-Port 80, Gast-Port 80, IP-Felder leer.
+4. Ubuntu Server installieren, dabei **OpenSSH-Server** auswählen.
 
-- Energiesparmodus und Ruhezustand auf „Nie“. Unter Windows Update die Nutzungszeit setzen, damit Neustarts
-  nachts passieren.
-- **VM startet und stoppt mit Windows:** auf dem Win11-Rechner als Administrator, angemeldet als der Benutzer,
-  dem die VM gehört:
+Meldet die VM „soft lockup“ oder läuft sie sehr langsam (grüne Schildkröte unten im VM-Fenster), nutzt Windows
+selbst einen Hypervisor (Kernisolierung, Hyper-V). Dann entweder die Speicherintegrität unter Windows-Sicherheit →
+Gerätesicherheit → Kernisolierung abschalten oder die VM in Hyper-V statt VirtualBox betreiben.
+
+### Schritt 3: Docker installieren
+
+In der VM:
+
+```bash
+sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
+sudo usermod -aG docker $USER
+newgrp docker
+docker ps
+```
+
+`docker ps` muss eine leere Tabelle zeigen, keinen Fehler.
+
+### Schritt 4: Server installieren
+
+```bash
+git clone https://github.com/HOCHH4U5JUMP3R/crestron-onprem.git
+cd crestron-onprem
+cp .env.example .env
+nano .env
+```
+
+In der `.env` mindestens diese Werte setzen (alle Werte erklärt unter [Konfiguration (.env)](#konfiguration-env)):
+
+| Wert | Inhalt |
+| --- | --- |
+| `DB_PASSWORD` | beliebiges langes Passwort |
+| `APP_SECRET` | Ausgabe von `openssl rand -hex 32` |
+| `ADMIN_PASSWORD` | Passwort für den ersten Administrator |
+| `AGENT_ENROLL_KEY` | Ausgabe von `openssl rand -hex 24` |
+| `CRESTRON_USERNAME`, `CRESTRON_PASSWORD` | das einheitliche Admin-Konto der Crestron-Geräte |
+| `KIOSK_KEY` | Ausgabe von `openssl rand -hex 16`, für die Wandanzeige |
+
+Dann starten:
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+Beide Container (`app` und `db`) müssen den Status `running` bzw. `healthy` haben.
+
+### Schritt 5: Erste Anmeldung
+
+1. Im Browser `http://<server>` öffnen. `<server>` ist der DNS-Name oder die Adresse des Windows-PCs.
+2. Mit `ADMIN_USERNAME` und `ADMIN_PASSWORD` anmelden.
+3. Unter **Benutzer** das Konto für die zweite Person anlegen.
+4. Unter **Räume** die Standorte, Gebäude und Räume anlegen.
+
+### Schritt 6: VM-Autostart einrichten
+
+Auf dem Windows-PC, angemeldet als der Benutzer, dem die VM gehört, in einer PowerShell als Administrator:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\host-vm-autostart.ps1 -VmName <Name der VM>
+```
+
+Das legt zwei geplante Aufgaben an:
+- **CrestronOnPrem-VM-Start** startet die VM eine Minute nach dem Hochfahren ohne Fenster.
+- **CrestronOnPrem-VM-Stop** fährt die VM sauber herunter, sobald Windows neu startet oder ausgeschaltet wird.
+
+Das Passwort des Kontos wird einmal abgefragt. Nach einer Passwortänderung das Skript erneut ausführen.
+
+### Schritt 7: Datensicherung einrichten
+
+1. Ein Netzlaufwerk für die Sicherungen einbinden, das nur Admins lesen dürfen:
+   ```bash
+   sudo apt install -y cifs-utils
+   sudo mkdir -p /mnt/backup
+   printf 'username=<Dienstkonto>\npassword=<Passwort>\ndomain=<Domäne>\n' | sudo tee /root/.smb-backup >/dev/null
+   sudo chmod 600 /root/.smb-backup
+   echo '//<Dateiserver>/<Freigabe> /mnt/backup cifs credentials=/root/.smb-backup,uid=1000,gid=1000,file_mode=0600,dir_mode=0700,_netdev 0 0' | sudo tee -a /etc/fstab
+   sudo mount -a
+   ```
+2. Tägliche Sicherung um 02:30 einrichten und einmal testen:
+   ```bash
+   ./deploy/install-backup.sh
+   ./deploy/backup.sh
+   ```
+
+### Schritt 8: Wandanzeige einrichten
+
+Auf dem Windows-PC eine Verknüpfung mit diesem Ziel anlegen und in den Autostart-Ordner (`shell:startup`) legen:
+
+```
+"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk "http://localhost/#/wall?key=<KIOSK_KEY>" --edge-kiosk-type=fullscreen --autoplay-policy=no-user-gesture-required --no-first-run
+```
+
+Edge startet dann nach jeder Anmeldung im Vollbild mit der Wandanzeige. `--autoplay-policy` erlaubt den Alarmton
+ohne vorherigen Klick. Beenden mit Alt+F4.
+
+## Einrichtung der Teams-Rooms-PCs
+
+### Voraussetzungen
+
+- Teams-Rooms-PC (Crestron CCC oder UC-Engine) mit Windows 11 IoT
+- Der PC erreicht den Server auf TCP 80. Prüfen mit:
   ```powershell
-  powershell -ExecutionPolicy Bypass -File .\tools\host-vm-autostart.ps1 -VmName <Name der VM>
+  Test-NetConnection <server> -Port 80
   ```
-  Das legt zwei geplante Aufgaben an: **CrestronOnPrem-VM-Start** startet die VM eine Minute nach dem Hochfahren
-  ohne Fenster, **CrestronOnPrem-VM-Stop** fährt sie sauber herunter, sobald Windows neu startet oder
-  ausgeschaltet wird. Das Passwort des Kontos wird einmal abgefragt und in der Aufgabenplanung gespeichert
-  (bei Passwortänderung das Skript erneut ausführen). In der VM starten die Container danach von selbst.
+  `TcpTestSucceeded : True` ist nötig.
+- Touchpanel und AirMedia haben das einheitliche Admin-Konto, das in der `.env` hinterlegt ist.
 
-### Datensicherung
+### Schritt 1: Agent installieren
 
-`deploy/backup.sh` sichert die Datenbank (`pg_dump`) und die `.env` nach `BACKUP_DIR` und löscht
-Sicherungen, die älter als `BACKUP_KEEP_DAYS` sind. Täglich um 02:30 per Cron einrichten:
-```bash
-./deploy/install-backup.sh
-./deploy/backup.sh          # einmal von Hand testen
-```
-Ziel sollte ein Netzlaufwerk sein, damit die Sicherung einen Ausfall des Win11-Rechners übersteht, z. B.:
-```bash
-sudo apt install -y cifs-utils
-sudo mkdir -p /mnt/backup
-printf 'username=<Dienstkonto>\npassword=<Passwort>\ndomain=<DOMÄNE>\n' | sudo tee /root/.smb-backup >/dev/null
-sudo chmod 600 /root/.smb-backup
-echo '//<Server>/<Freigabe>/crestron /mnt/backup cifs credentials=/root/.smb-backup,uid=1000,gid=1000,file_mode=0600,dir_mode=0700,_netdev 0 0' | sudo tee -a /etc/fstab
-sudo mount -a
-```
-Die `.env`-Sicherung enthält alle Passwörter und Schlüssel: Das Netzlaufwerk darf nur für Admins lesbar sein.
-Wiederherstellen: `./deploy/restore.sh /mnt/backup/crestron-<Datum>.dump`. Den Ablauf einmal testen,
-z. B. auf einer zweiten VM.
-
-## Alarme
-
-Nach jedem Durchlauf (jede Minute) prüft der Server pro Raum: Gerät offline (z. B. Agent meldet sich nicht),
-Teams-Rooms-App läuft nicht, Gerät fehlt (Kamera, Mikrofon, Lautsprecher, Displays, Touchpanel, AirMedia).
-Besteht ein Problem länger als `ALERT_DELAY` (Standard 5 Minuten), wird ein **Alarm** ausgelöst. Kurze Aussetzer
-bleiben stumm. Wenig Speicher löst keinen Alarm aus, Räume ohne Zuordnung („Ohne Raum“) werden nicht gemeldet.
-
-- Offene Alarme stehen als rote Kästen oben in der **Übersicht**, unter **Alarme** zusätzlich der Verlauf
-  (ausgelöst, geändert, behoben, quittiert). Das Menü zeigt die Zahl der unquittierten Alarme.
-- **Quittieren** heißt: gesehen, jemand kümmert sich. Der Kasten wird gelb, der Ton hört auf. Kommt im selben Raum
-  ein neues Problem dazu, ist der Alarm wieder unquittiert.
-- Bei einem neuen Alarm spielt die Seite einen Ton, danach alle 5 Minuten, solange etwas unquittiert ist.
-  Browser spielen Töne erst nach einem Klick ab: einmal auf „Ton für Alarme einschalten“ klicken.
-
-### Wandanzeige
-
-Für den Monitor im Büro gibt es eine dunkle Vollbildansicht ohne Menü und ohne Anmeldung, nur lesend. Sie zeigt
-oben die Kennzahlen (Räume überwacht, Meeting läuft, Störungen jetzt, behoben heute/Woche, Verfügbarkeit der Woche
-mit durchschnittlicher Behebungszeit, Auslastung, Meetings der Woche), darunter alle Räume als Kacheln nach Standort
-(grün frei, blau Meeting, gelb Warnung, rot offline, roter Rahmen = offener Alarm) und rechts die aktuellen
-Störungen, die fünf meistgenutzten Räume der Woche und ein Wochendiagramm mit Meetings und Störungen je Tag.
-Auslastung = Anteil der Arbeitszeit (`WORK_DAYS` 1–5 = Mo–Fr, `WORK_START`–`WORK_END`, Standard 7–18 Uhr), in der
-in den Räumen ein Meeting lief. Verfügbarkeit = Anteil der Zeit seit Montag
-0 Uhr, in der für die Räume kein Alarm bestand (`TIMEZONE`, Standard Europe/Berlin).
-
-1. In `.env` `KIOSK_KEY=<zufälliger Wert>` setzen (`openssl rand -hex 16`), `docker compose up -d`.
-2. Auf dem Win11-Rechner Edge im Vollbild starten, mit Ton ohne Klick:
-   ```
-   "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk "http://localhost/#/wall?key=<KIOSK_KEY>" --edge-kiosk-type=fullscreen --autoplay-policy=no-user-gesture-required --no-first-run
-   ```
-   Als Verknüpfung in `shell:startup` ablegen, dann startet die Anzeige nach der Anmeldung von selbst.
-   Beenden mit Alt+F4.
-
-Der Schlüssel erlaubt nur das Lesen von Übersicht und Alarmen; Quittieren und alles andere braucht eine Anmeldung.
-
-### Optional: Teams-Kanal
-
-Ist ein Teams-Workflow freigegeben, gehen dieselben Meldungen zusätzlich als Karte in einen Kanal:
-im Kanal → `…` → **Workflows** → „Beim Empfang einer Webhookanfrage in einem Kanal posten“ → Adresse kopieren,
-in `.env` `TEAMS_WEBHOOK_URL='<Adresse>'` und `PUBLIC_URL=http://<Win11-Rechner>` setzen (ggf. `HTTPS_PROXY`),
-`docker compose up -d`, dann unter **Alarme** „Testnachricht senden“. Der Workflow gehört dem Konto, das ihn
-anlegt; am besten ein Funktionskonto. Ist Teams nicht erreichbar, wird die Nachricht im nächsten Durchlauf wiederholt.
-
-## Agent auf den Teams-Rooms-PCs
-
-1. Im Webinterface das Gerät vom Typ „Teams-Rooms-PC (Agent)“ anlegen und auf der Geräteseite
-   **Agent-Schlüssel erzeugen**. Der Schlüssel wird nur einmal angezeigt.
-2. Den Ordner `agent/` auf den PC kopieren und in einer PowerShell als Administrator ausführen:
+1. Den Ordner `agent/` aus dem Repository auf den PC kopieren.
+2. Am PC als Administrator anmelden (Teams Rooms: Einstellungen → Windows-Einstellungen → Admin-Anmeldung) und
+   eine PowerShell als Administrator öffnen.
+3. Im Ordner `agent` ausführen:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://<Win11-Rechner> -EnrollKey <AGENT_ENROLL_KEY>
+   powershell -ExecutionPolicy Bypass -File .\install-agent.ps1 -ServerUrl http://<server> -EnrollKey <AGENT_ENROLL_KEY>
    ```
-   Mit dem gemeinsamen Registrierungsschlüssel (`AGENT_ENROLL_KEY` in `.env`) meldet sich der Agent beim ersten
-   Lauf selbst an: Der Server legt den PC mit seinem Hostnamen an (oder erkennt ihn wieder) und gibt ihm einen
-   eigenen Schlüssel. Neue PCs erscheinen unter Geräte → **Ohne Raum** und werden dort einem Raum zugeordnet.
-   Wird ein PC im Webinterface gelöscht, meldet er sich beim nächsten Lauf neu an.
-   Statt `-EnrollKey` geht weiterhin `-Token <Schlüssel>` mit einem Schlüssel, der auf der Geräteseite erzeugt wurde.
 
-   Das Skript kopiert den Agent nach `C:\ProgramData\CrestronOnPrem` (nur SYSTEM und Administratoren
-   dürfen den Ordner lesen, weil der Schlüssel darin liegt) und richtet die geplante Aufgabe
-   **CrestronOnPrem-Agent** ein. Sie startet den Agent jede Minute unter dem Konto SYSTEM; zu sehen in
-   der Aufgabenplanung (`taskschd.msc`). Erneutes Ausführen aktualisiert Agent, Konfiguration und Aufgabe.
+Das Skript
+- kopiert den Agent nach `C:\ProgramData\CrestronOnPrem` (lesbar nur für SYSTEM und Administratoren),
+- schreibt die Konfiguration nach `agent-config.json`,
+- richtet die geplante Aufgabe **CrestronOnPrem-Agent** ein, die den Agent jede Minute als SYSTEM startet.
 
-   **Rollout auf viele PCs:** Den Ordner `agent/` auf eine Freigabe legen und den obigen Befehl per
-   Softwareverteilung oder als Startskript per Gruppenrichtlinie (läuft als SYSTEM) ausführen lassen.
-3. Test ohne Senden:
+Beim ersten Lauf meldet sich der Agent mit dem Registrierungsschlüssel beim Server an. Der Server legt den PC mit
+seinem Hostnamen an und gibt ihm einen eigenen Schlüssel. Erneutes Ausführen des Skripts aktualisiert Agent,
+Konfiguration und Aufgabe; der PC wird dabei am Hostnamen wiedererkannt.
+
+### Schritt 2: Installation prüfen
+
+1. Testlauf ohne Senden:
    ```powershell
    powershell -ExecutionPolicy Bypass -File C:\ProgramData\CrestronOnPrem\mtr-agent.ps1 -DryRun
    ```
-   Solange ein Administrator am PC angemeldet ist, läuft die Teams-Rooms-App nicht (`mtr_app_running: false`).
-4. Prüfen, ob die Aufgabe meldet:
+   Die Ausgabe zeigt alles, was der Agent melden würde. `errors` sollte leer sein.
+2. Nach etwa einer Minute prüfen, ob die geplante Aufgabe erfolgreich läuft:
    ```powershell
    Get-ScheduledTaskInfo -TaskName 'CrestronOnPrem-Agent' | Format-List LastRunTime, LastTaskResult
    ```
-   `0` = erfolgreich, `267009` = läuft gerade. Hängt sie dauerhaft, erreicht der PC den Server nicht:
-   `Test-NetConnection <Win11-Rechner> -Port 80`.
+   `0` heißt erfolgreich, `267009` heißt „läuft gerade“.
+3. Admin-Anmeldung am PC beenden, damit die Teams-Rooms-App wieder startet.
 
-Einstellungen stehen in `C:\ProgramData\CrestronOnPrem\agent-config.json` und werden bei jedem Lauf neu gelesen:
+### Schritt 3: Raum zuordnen
+
+Im Webinterface unter **Geräte**, Filter **Ohne Raum (neu gefunden)**:
+1. Den neuen PC öffnen, **Bearbeiten**, Raum auswählen, speichern.
+2. Das Touchpanel ordnet das System danach automatisch demselben Raum zu, weil es mit dem PC verbunden ist.
+3. AirMedia-Geräte erscheinen ebenfalls unter „Ohne Raum“ und werden einmal von Hand zugeordnet. Danach erkennt
+   das System sie an der MAC-Adresse wieder.
+
+### Rollout auf viele PCs
+
+Den Ordner `agent/` auf eine Freigabe legen und den Befehl aus Schritt 1 per Softwareverteilung oder als
+Computer-Startskript per Gruppenrichtlinie ausführen lassen (läuft als SYSTEM). Durch den gemeinsamen
+Registrierungsschlüssel ist nichts pro PC vorzubereiten. Neue PCs erscheinen unter „Ohne Raum“.
+
+### Agent aktualisieren
+
+Neue Version des Ordners `agent/` auf den PC kopieren und `install-agent.ps1` mit denselben Parametern erneut
+ausführen.
+
+### Agent entfernen
+
+```powershell
+Unregister-ScheduledTask -TaskName 'CrestronOnPrem-Agent' -Confirm:$false
+Remove-Item -Recurse -Force C:\ProgramData\CrestronOnPrem
+```
+
+Danach den PC im Webinterface löschen.
+
+## Konfiguration (.env)
+
+Die Datei `.env` liegt im Projektordner auf der VM. Nach jeder Änderung übernehmen mit `docker compose up -d`.
+
+**Wichtig:** Enthält ein Wert ein `$`, muss er in einfache Anführungszeichen, z. B. `CRESTRON_PASSWORD='Ab$12'`.
+Sonst liest Docker Compose das `$` als Variable und schneidet den Wert ab.
+
+### Pflichtwerte
+
+| Variable | Bedeutung | Standard |
+| --- | --- | --- |
+| `DB_PASSWORD` | Passwort der Datenbank. Wird beim ersten Start gesetzt, danach nicht mehr ändern. | – |
+| `APP_SECRET` | Geheimer Schlüssel für Anmelde-Cookies und die Verschlüsselung gespeicherter Geräte-Passwörter, mindestens 32 Zeichen. Wird er geändert, sind alle angemeldet abgemeldet und gespeicherte Geräte-Passwörter müssen neu eingegeben werden. | – |
+| `ADMIN_USERNAME` | Name des ersten Administrators. Wird nur beim allerersten Start angelegt. | `admin` |
+| `ADMIN_PASSWORD` | Passwort des ersten Administrators. Wird nur beim allerersten Start verwendet; danach im Webinterface ändern. | – |
+
+### Agents und Crestron-Geräte
+
+| Variable | Bedeutung | Standard |
+| --- | --- | --- |
+| `AGENT_ENROLL_KEY` | Gemeinsamer Registrierungsschlüssel. Agents melden sich damit selbst an und bekommen einen eigenen Schlüssel. Leer = Selbstanmeldung aus; dann braucht jeder PC einen Schlüssel, der auf seiner Geräteseite erzeugt wird. | leer |
+| `CRESTRON_USERNAME` | Admin-Konto der Crestron-Geräte. Der Server gibt es an die Agents weiter, damit sie Touchpanel und AirMedia abfragen können. | leer |
+| `CRESTRON_PASSWORD` | Passwort dazu | leer |
+| `CRESNEXT_VERIFY_TLS` | Zertifikate der Crestron-Geräte prüfen. Die Geräte nutzen meist selbstsignierte Zertifikate, daher `false`. | `false` |
+| `AGENT_TIMEOUT` | Sekunden ohne Meldung, nach denen ein Teams-Rooms-PC als offline gilt | `300` |
+| `COLLECTOR_INTERVAL` | Sekunden zwischen zwei Prüfdurchläufen des Servers (Überwachung, Alarme) | `60` |
+
+### Webinterface und Wandanzeige
+
+| Variable | Bedeutung | Standard |
+| --- | --- | --- |
+| `HTTP_PORT` | Port des Webinterfaces und der Agent-Schnittstelle in der VM. Bei Änderung auch die Port-Weiterleitung in VirtualBox anpassen. | `80` |
+| `KIOSK_KEY` | Schlüssel für die Wandanzeige (`/#/wall?key=<KIOSK_KEY>`). Erlaubt nur das Lesen von Übersicht und Alarmen. Leer = Wandanzeige aus. | leer |
+| `PUBLIC_URL` | Adresse des Webinterfaces, z. B. `http://<server>`. Wird für den Link „Raum öffnen“ in Teams-Nachrichten gebraucht. | leer |
+
+### Auswertung
+
+| Variable | Bedeutung | Standard |
+| --- | --- | --- |
+| `TIMEZONE` | Zeitzone für Tages- und Wochengrenzen | `Europe/Berlin` |
+| `WORK_START` | Beginn der Arbeitszeit für die Auslastung, volle Stunde 0–23 | `7` |
+| `WORK_END` | Ende der Arbeitszeit, volle Stunde 1–24, größer als `WORK_START` | `18` |
+| `WORK_DAYS` | Arbeitstage als Zahlen, mit Komma getrennt: 1 = Montag … 7 = Sonntag | `1,2,3,4,5` |
+
+### Alarme
+
+| Variable | Bedeutung | Standard |
+| --- | --- | --- |
+| `ALERT_DELAY` | Sekunden, die ein Problem bestehen muss, bevor ein Alarm ausgelöst wird. Verhindert Alarme bei kurzen Aussetzern. | `300` |
+| `TEAMS_WEBHOOK_URL` | Optional: Webhook-Adresse eines Teams-Workflows. Alarme gehen dann zusätzlich als Karte in den Kanal. In einfache Anführungszeichen setzen. | leer |
+| `HTTPS_PROXY` | Optional: Proxy, falls der Server nur darüber ins Internet kommt (nur für Teams nötig), z. B. `http://<proxy>:<port>` | leer |
+
+### Datensicherung
+
+| Variable | Bedeutung | Standard |
+| --- | --- | --- |
+| `BACKUP_DIR` | Zielordner für `deploy/backup.sh` | `/mnt/backup` |
+| `BACKUP_KEEP_DAYS` | Sicherungen, die älter sind, werden gelöscht | `14` |
+
+## Konfiguration des Agents
+
+### Parameter von install-agent.ps1
+
+| Parameter | Bedeutung | Standard |
+| --- | --- | --- |
+| `-ServerUrl` | Adresse des Servers, z. B. `http://<server>` (Pflicht) | – |
+| `-EnrollKey` | Gemeinsamer Registrierungsschlüssel (`AGENT_ENROLL_KEY`) | – |
+| `-Token` | Alternativ zu `-EnrollKey`: Schlüssel, der auf der Geräteseite im Webinterface erzeugt wurde | – |
+| `-ExpectedDisplays` | Erwartete Anzahl Displays am PC. `0` schaltet die Prüfung ab, z. B. für Tests am Arbeitsplatz. | `2` |
+| `-NoAudioVideoCheck` | Keine Warnung, wenn Kamera, Mikrofon oder Lautsprecher fehlen (Räume ohne diese Geräte) | aus |
+| `-ExpectedPeripherals` | Namensteile von USB-Geräten, die vorhanden sein müssen, z. B. `"SB1"`. Siehe Hinweis unten. | leer |
+| `-InstallDir` | Installationsordner | `C:\ProgramData\CrestronOnPrem` |
+
+### agent-config.json
+
+Die Werte liegen nach der Installation in `C:\ProgramData\CrestronOnPrem\agent-config.json` und können dort direkt
+geändert werden. Der Agent liest die Datei bei jedem Lauf neu.
 
 | Wert | Bedeutung |
 | --- | --- |
-| `ServerUrl` | Adresse des Win11-Rechners mit dem Server, am besten sein DNS-Name |
-| `Token` | Agent-Schlüssel aus dem Webinterface |
-| `ExpectedPeripherals` | Namensteile, die im Windows-Gerätenamen eines angeschlossenen Geräts vorkommen müssen; fehlt eines, meldet der Agent `MISSING`. Vorerst leer lassen, siehe unten |
-| `ExpectAudioVideo` | `true` (Standard): Warnung „Kamera/Mikrofon/Lautsprecher nicht verfügbar“, wenn Windows keins davon findet. Gezählt werden USB-Kameras und Audiogeräte ohne HDMI-Ausgänge. Abschalten mit `install-agent.ps1 -NoAudioVideoCheck` |
-| `ExpectedDisplays` | erwartete Anzahl Displays (Standard 2), virtuelle Bildschirme wie „CrestVirtual“ zählen nicht; `0` schaltet die Prüfung ab, z. B. für Tests am Arbeitsplatz |
+| `ServerUrl` | Adresse des Servers |
+| `EnrollKey` | Registrierungsschlüssel |
+| `Token` | Eigener Schlüssel des PCs. Wird bei der Anmeldung automatisch eingetragen; leeren, um sich neu anzumelden. |
+| `ExpectedDisplays` | Erwartete Anzahl Displays |
+| `ExpectAudioVideo` | `true`: Kamera, Mikrofon und Lautsprecher werden geprüft |
+| `ExpectedPeripherals` | Liste von Namensteilen erwarteter USB-Geräte |
 
-**Achtung bei `ExpectedPeripherals`:** Die Crestron-Treiber legen virtuelle Geräte wie „Crestron UC-SB2-CAM Device“
-oder „Crestron TSWx80 Device“ an (Kennung `ROOT\HIDCLASS\…`). Sie sind immer da, auch ohne angeschlossene Hardware,
-und taugen nicht als Prüfung. Die echten Namen von Soundbar und Audio-Pod werden im Testraum ermittelt
-(USB-Liste mit und ohne angeschlossene Soundbar vergleichen):
-```powershell
-Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USB*' | Sort-Object Class | Format-Table Class, FriendlyName, InstanceId -AutoSize
-```
+**Hinweis zu `ExpectedPeripherals`:** Die Crestron-Treiber legen virtuelle Geräte an, etwa „Crestron UC-SB2-CAM
+Device“. Sie sind immer vorhanden, auch ohne angeschlossene Hardware, und eignen sich nicht als Prüfung. Kamera,
+Mikrofon und Lautsprecher prüft das System ohnehin über die Hardware-Prüfung der Teams-Rooms-App.
 
-Die Samsung-Displays hängen nicht im Netz. Der Agent liest sie über das HDMI-Kabel aus (Hersteller, Modell,
-Seriennummer) und meldet eine Warnung, wenn weniger als `-ExpectedDisplays` (Standard 2) erkannt werden.
-Ob ein Display gerade eingeschaltet ist, lässt sich so nicht sicher sagen: Im Standby melden viele Displays sich weiter.
+### Was der Agent erfasst
 
-### Touchpanel und AirMedia
+| Bereich | Quelle |
+| --- | --- |
+| PC: Hostname, Seriennummer, MAC, IP, Windows-Version, Laufzeit, freier Speicher, ausstehender Neustart | Windows |
+| Teams-Rooms-App läuft, App-Version | Prozessliste |
+| Meeting läuft (Beginn und Ende) | Protokoll der Teams-Rooms-App (`TeamsCallState`) |
+| Kamera, Mikrofon, Lautsprecher | Hardware-Prüfung der Teams-Rooms-App im Ereignisprotokoll „Skype Room System“ |
+| Displays: Hersteller, Modell, Seriennummer | Windows über HDMI (EDID) |
+| Touchpanel, AirMedia: Modell, Seriennummer, MAC, Firmware | Crestron-Autodiscovery (UDP 41794) und CresNext-API |
 
-Bei jedem Lauf sucht der Agent per Crestron-Autodiscovery (UDP 41794) nach Crestron-Geräten in seinem Subnetz.
-Das Admin-Konto dafür holt er sich vom Server (`CRESTRON_USERNAME`/`CRESTRON_PASSWORD` in `.env`), es liegt
-nicht auf den PCs. Wiedererkannt werden die Geräte an MAC-Adresse und Seriennummer; die IP wird nur mitgeschrieben.
+## Webinterface
 
-Liegen mehrere Räume im selben Subnetz, findet jeder Agent auch die Geräte der Nachbarräume. Deshalb:
+| Seite | Inhalt |
+| --- | --- |
+| **Übersicht** | Offene Alarme und alle Räume mit Ampeln. Klick auf einen Raum öffnet die Raumseite. |
+| **Alarme** | Offene Alarme zum Quittieren und der Verlauf |
+| **Räume** | Standorte, Gebäude und Räume anlegen und bearbeiten |
+| **Geräte** | Alle Geräte, Filter nach Raum und „Ohne Raum (neu gefunden)“ |
+| **Inventar** | Seriennummern, MAC-Adressen und Firmware, mit Export |
+| **Auswertung** | Verfügbarkeit und Meetingzeit je Raum |
+| **Benutzer** | Konten für das Webinterface |
 
-- Geräte mit einer Netzwerkverbindung zum PC (das Touchpanel des Raums) ordnet das System dem Raum des PCs zu.
-- Andere neue Geräte (meist AirMedia) erscheinen unter Geräte → **Ohne Raum (neu gefunden)** und werden einmalig
-  von Hand einem Raum zugeordnet. Danach bleiben sie zugeordnet, auch wenn sich die IP ändert.
-- Per API fragt ein Agent nur die Geräte seines eigenen Raums ab. Findet er eines davon nicht mehr, gilt es als offline.
+![Raumseite](docs/images/raumseite.png)
 
-Ob ein Meeting läuft, liest der Agent aus dem Protokoll der Teams-Rooms-App
-(`TeamsUWP_*.txt` unter `C:\Users\Skype\AppData\Local\Packages\Microsoft.SkypeRoomSystem_8wekyb3d8bbwe\LocalState\Tracing`):
-Die App schreibt jeden Wechsel als `TeamsCallState updated to InACall` bzw. `PostCall`/`Idle`. Der Agent meldet alle
-Wechsel seit seinem letzten Lauf mit Uhrzeit, damit auch kurze Meetings in die Auswertung eingehen.
+### Alarme
 
-Kamera, Mikrofon und Lautsprecher bewertet der Server nach der Hardware-Prüfung der Teams-Rooms-App
-(Ereignisprotokoll „Skype Room System“, `HardwareCheck`). Gibt es die nicht, zählt der Agent selbst die Geräte in Windows.
+Ein Alarm entsteht, wenn in einem Raum eines dieser Probleme länger als `ALERT_DELAY` besteht:
+- ein Gerät ist offline, z. B. weil der Agent sich nicht mehr meldet,
+- die Teams-Rooms-App läuft nicht,
+- ein Gerät fehlt: Kamera, Mikrofon, Lautsprecher, Displays, Touchpanel oder AirMedia.
 
-## Testraum: was zu prüfen ist
+Wenig Speicher löst keinen Alarm aus. Räume ohne zugeordnete Geräte werden nicht gemeldet.
 
-1. Vom Teams-Rooms-PC aus: `Test-NetConnection <Win11-Rechner> -Port 80` muss `True` liefern.
-2. **Crestron:** Admin-Konto in `.env` eintragen und den Server neu starten (`docker compose up -d`).
-   Im Testlauf (`-DryRun`) müssen Touchpanel und AirMedia unter `crestron_devices` erscheinen, mit
-   `api_ok: true` für die Geräte des Raums. Prüfen, ob das Touchpanel `paired: true` hat.
-   Erscheint nichts, blockt evtl. die Windows-Firewall des PCs die Antworten der Autodiscovery (UDP 41794).
-3. **Samsung QM:** Mit dem Testlauf (`-DryRun`, siehe oben) prüfen, ob beide Displays unter `displays` mit Seriennummer erscheinen.
-   Danach ein Display ausschalten und ein HDMI-Kabel ziehen und schauen, was der Agent jeweils meldet.
-4. Geräte im Webinterface anlegen und auf der Geräteseite **Jetzt abfragen** drücken. Fehler stehen direkt am Gerät.
+- **Quittieren** heißt „gesehen, jemand kümmert sich“: Der Alarm wird gelb und der Ton hört auf. Kommt im selben
+  Raum ein neues Problem hinzu, wird er wieder rot.
+- Behobene Alarme verschwinden von selbst und bleiben im Verlauf.
+- Bei einem neuen Alarm spielt das Webinterface einen Ton, danach alle 5 Minuten, solange etwas unquittiert ist.
+  Browser spielen Töne erst nach einem Klick ab („Ton für Alarme einschalten“).
 
-## Entwicklung
+![Alarme](docs/images/alarme.png)
+
+**Optional Teams:** Ist ein Teams-Workflow freigegeben, gehen dieselben Meldungen zusätzlich als Karte in einen
+Kanal. Im Kanal unter `…` → **Workflows** die Vorlage „Beim Empfang einer Webhookanfrage in einem Kanal posten“
+wählen, die Adresse als `TEAMS_WEBHOOK_URL` eintragen und unter **Alarme** „Testnachricht senden“ klicken. Der
+Workflow gehört dem Konto, das ihn anlegt; am besten ein Funktionskonto verwenden.
+
+### Wandanzeige
+
+Die Wandanzeige (`http://<server>/#/wall?key=<KIOSK_KEY>`) zeigt auf einen Blick:
+
+- **Kennzahlen:** Räume überwacht, Meeting läuft, Störungen jetzt, behoben heute und diese Woche, Verfügbarkeit
+  der Woche mit durchschnittlicher Behebungszeit, Auslastung der Woche, Meetings der Woche
+- **Alle Räume als Kacheln**, gruppiert nach Standort und Gebäude: grün frei, blau Meeting, gelb Warnung,
+  rot offline, roter Rahmen = offener Alarm. Ab 49 Räumen werden die Kacheln kompakter.
+- **Aktuelle Störungen**, die **fünf meistgenutzten Räume** der Woche und ein **Wochendiagramm** mit Meetings und
+  Störungen je Tag
+
+Berechnung:
+- **Verfügbarkeit:** Anteil der Zeit seit Montag 0 Uhr, in der für die Räume kein Alarm bestand
+- **Behebungszeit:** durchschnittliche Dauer vom Alarm bis zur Entwarnung
+- **Auslastung:** Anteil der Arbeitszeit (`WORK_DAYS`, `WORK_START`–`WORK_END`), in der in den Räumen ein Meeting lief
+
+## Betrieb
+
+### Updates
+
+In der VM im Projektordner:
 
 ```bash
-# Backend
+git pull
+docker compose up -d --build
+```
+
+Ändert sich der Ordner `agent/`, den Agent auf den PCs aktualisieren (siehe oben).
+
+### Datensicherung und Wiederherstellung
+
+`deploy/backup.sh` sichert die Datenbank und die `.env` nach `BACKUP_DIR`. Die Sicherung der `.env` enthält alle
+Passwörter und Schlüssel; das Ziel darf nur für Admins lesbar sein.
+
+Wiederherstellen (ersetzt den aktuellen Datenbestand):
+
+```bash
+./deploy/restore.sh /mnt/backup/crestron-<Datum>.dump
+```
+
+Den Ablauf einmal testen, z. B. auf einer zweiten VM.
+
+### Protokolle
+
+```bash
+docker compose logs -f app       # Server
+docker compose logs db           # Datenbank
+cat backup.log                   # Datensicherung
+```
+
+## Fehlersuche
+
+| Problem | Ursache und Lösung |
+| --- | --- |
+| „Ausführung von Skripts ist auf diesem System deaktiviert“ | Skripte immer mit `powershell -ExecutionPolicy Bypass -File …` starten. Kommt die Meldung trotzdem, sperrt eine Gruppenrichtlinie die Ausführung (`Get-ExecutionPolicy -List`). |
+| `LastTaskResult` bleibt `267009` | Der Agent hängt, meist erreicht der PC den Server nicht. `Test-NetConnection <server> -Port 80` prüfen. |
+| PC erreicht den Server nicht, Ping geht | Firewall zwischen den Netzen oder auf dem Server-PC. Port 80 lokal am Server-PC testen (`Test-NetConnection localhost -Port 80`), dann über seine Adresse, dann vom Teams-Rooms-PC. |
+| VM bekommt bei Netzwerkbrücke keine Adresse | Der Switch-Port nutzt Network Access Control und kennt die MAC der VM nicht. VM auf NAT stellen (siehe Schritt 2). |
+| „permission denied … docker.sock“ | Benutzer ist nicht in der Gruppe `docker`: `sudo usermod -aG docker $USER`, neu anmelden. |
+| Touchpanel: „API-Abfrage fehlgeschlagen: Anmeldung fehlgeschlagen“ | `CRESTRON_USERNAME`/`CRESTRON_PASSWORD` in der `.env` prüfen, danach `docker compose up -d`. Auf `$` im Passwort achten. Anmeldung an der Weboberfläche des Panels mit denselben Daten testen. |
+| Neuer PC erscheint nicht | Testlauf mit `-DryRun` am PC; `errors` ansehen. `AGENT_ENROLL_KEY` am Server gesetzt und identisch? |
+| Teams-Rooms-App „läuft nicht“, während ein Admin angemeldet ist | Normal: Bei Admin-Anmeldung ist die App beendet. |
+| Meeting wird nicht erkannt | `tools/meeting-debug.ps1 -Install` am PC starten, Meeting durchführen und `C:\ProgramData\CrestronOnPrem\meeting-debug.log` auswerten. Die letzte Meldung des Agents steht in `last-report.json`. |
+| Wandanzeige leer oder Hinweis auf Schlüssel | `KIOSK_KEY` in der `.env` und in der Adresse der Wandanzeige vergleichen. |
+
+## Bekannte Grenzen
+
+- Die Verbindung läuft per HTTP und ist nicht verschlüsselt. Wer im Netz mitlesen kann, sieht Anmeldedaten des
+  Webinterfaces, die Agent-Schlüssel und das Crestron-Admin-Konto, das der Server an die Agents gibt.
+- Firmware-Updates und Konfiguration der Geräte sind nicht enthalten; dafür bleibt das Crestron-Toolbox bzw. die
+  Weboberfläche der Geräte.
+- Ob ein Samsung-Display eingeschaltet ist, lässt sich über HDMI nicht sicher erkennen.
+- Tabellen werden beim Start angelegt. Für spätere Änderungen am Datenmodell kommen Migrationen dazu.
+
+## Projektstruktur und Entwicklung
+
+| Ordner | Inhalt |
+| --- | --- |
+| `backend/` | Server (Python, FastAPI): API, Überwachung, Alarme, Tests |
+| `frontend/` | Webinterface und Wandanzeige (Vue, TypeScript) |
+| `agent/` | Agent für die Teams-Rooms-PCs: `install-agent.ps1`, `mtr-agent.ps1` |
+| `deploy/` | Datensicherung: `backup.sh`, `install-backup.sh`, `restore.sh` |
+| `tools/` | `host-vm-autostart.ps1` (VM-Autostart), `meeting-debug.ps1` (Diagnose Meeting-Erkennung), `port-test.ps1` (Ports im Raum prüfen) |
+| `docs/images/` | Bilder für dieses README |
+
+Lokal entwickeln:
+
+```bash
+# Server
 cd backend
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest
 APP_SECRET=$(openssl rand -hex 32) ADMIN_PASSWORD=dev-passwort-123 uvicorn app.main:app --reload
 
-# Webinterface (zweites Terminal, leitet /api an Port 8000 weiter)
+# Webinterface (zweites Terminal, leitet /api an den Server weiter)
 cd frontend
 npm install
 npm run dev
 ```
 
-Ohne `DATABASE_URL` nutzt das Backend eine lokale SQLite-Datei, im Betrieb PostgreSQL.
-
-## Bekannte Grenzen
-
-- Tabellen werden beim Start angelegt; für spätere Änderungen am Datenmodell kommen Migrationen (Alembic) dazu.
-- Firmware-Updates und Konfiguration der Geräte sind noch nicht enthalten.
-- Die Verbindung läuft per HTTP und ist nicht verschlüsselt. Wer im Netz mitlesen kann, sieht Anmeldedaten
-  des Webinterfaces, die Agent-Schlüssel und das Crestron-Admin-Konto, das der Server an die Agents gibt.
+Ohne `DATABASE_URL` nutzt der Server eine lokale SQLite-Datei, im Betrieb PostgreSQL.

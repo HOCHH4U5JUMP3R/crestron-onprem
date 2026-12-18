@@ -131,11 +131,11 @@ onUnmounted(() => timers.forEach((t) => window.clearInterval(t)))
 
       <aside class="wb-side">
         <h3>Aktuelle Störungen</h3>
-        <AlertBanner readonly compact :max="dense ? 4 : 6" />
+        <AlertBanner readonly compact :max="4" />
         <p v-if="!data.rooms_with_alarm" class="wb-none">Keine offenen Störungen</p>
 
         <h3>Meistgenutzte Räume</h3>
-        <ol class="wb-top" :class="{ dense }">
+        <ol class="wb-top dense">
           <li v-for="(r, i) in data.top_rooms" :key="r.id">
             <span class="top-rank">{{ i + 1 }}</span>
             <span class="top-name">{{ r.name }}<small>{{ r.path }}</small></span>
@@ -222,7 +222,7 @@ onUnmounted(() => timers.forEach((t) => window.clearInterval(t)))
 .wb-side :deep(button) { background: transparent; color: #7fb0ff; border: 1px solid #4c8dff; border-radius: 6px; padding: 0.3em 0.8em; }
 .wb-none { color: #6fdc9f; font-size: 1.2em; margin: 0.2em 0 1.2em; }
 .wb-side h3:nth-of-type(2) { margin-top: 1.2em; }
-.wb-week { width: 100%; height: auto; max-height: 20vh; }
+.wb-week { width: 100%; height: auto; max-height: 17vh; }
 .wb-tiles.dense { grid-template-columns: repeat(auto-fill, minmax(6.2em, 1fr)); gap: 0.3em; }
 .wb-tiles.dense .tile { min-height: 0; height: 2em; justify-content: center; padding: 0 0.45em; border-left-width: 4px; }
 .wb-tiles.dense .tile-state { display: none; }

@@ -398,3 +398,10 @@ def test_wallboard_top_rooms_and_utilization(logged_in, monkeypatch):
     if now - today0 > timedelta(minutes=70):     # genug Zeit seit Mitternacht fuer beide Meetings
         assert names[:2] == [room["name"], "Raum 3.15"] and w["top_rooms"][0]["meeting_hours"] == 1.0
     assert w["utilization_week"] is not None and 0 < w["utilization_week"] <= 100
+
+
+def test_wallboard_work_end_24(logged_in, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "work_start", 0)
+    monkeypatch.setattr(settings, "work_end", 24)
+    assert logged_in.get("/api/wallboard").status_code == 200

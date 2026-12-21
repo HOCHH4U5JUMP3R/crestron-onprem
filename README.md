@@ -239,8 +239,12 @@ Konfiguration und Aufgabe; der PC wird dabei am Hostnamen wiedererkannt.
 Im Webinterface unter **Geräte**, Filter **Ohne Raum (neu gefunden)**:
 1. Den neuen PC öffnen, **Bearbeiten**, Raum auswählen, speichern.
 2. Das Touchpanel ordnet das System danach automatisch demselben Raum zu, weil es mit dem PC verbunden ist.
-3. AirMedia-Geräte erscheinen ebenfalls unter „Ohne Raum“ und werden einmal von Hand zugeordnet. Danach erkennt
-   das System sie an der MAC-Adresse wieder.
+3. AirMedia-Geräte haben keine Verbindung zum PC und werden deshalb nicht automatisch zugeordnet. Auf der
+   **Raumseite** stehen sie unter „Im Netz dieses Raums gefunden, noch ohne Raum“ mit dem Knopf **Diesem Raum
+   zuordnen**. Findet auch ein anderer Raum dasselbe Gerät (gemeinsames Netz), steht er daneben; dann am Hostnamen
+   oder Aufkleber prüfen. Einmal zugeordnet, erkennt das System das Gerät an der MAC-Adresse wieder.
+   Steht die AirMedia in einem anderen Netz als der PC, findet der Agent sie nicht; dann unter **Geräte** von Hand
+   anlegen (Typ Crestron, IP-Adresse oder Hostname).
 
 ### Rollout auf viele PCs
 

@@ -166,6 +166,32 @@ def test_agent_reports_crestron_devices_in_room(logged_in, monkeypatch):
     assert len([d for d in c.get("/api/devices").json() if d["kind"] == "cresnext"]) == 2
 
 
+def test_found_devices_suggested_on_room_page(logged_in):
+    c = logged_in
+    room = _room(c)
+    other = c.post("/api/locations", json={"name": "Raum 3.15", "kind": "room", "parent_id": room["parent_id"]}).json()
+    tokens = []
+    for name, r in (("PC-1", room), ("PC-2", other)):
+        pc = c.post("/api/devices", json={"name": name, "kind": "mtr_pc", "room_id": r["id"]}).json()
+        tokens.append({"X-Agent-Token": c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]})
+    am1 = {"ip": "10.7.154.21", "hostname": "AM-RAUM314", "mac": "00107f000001", "model": "AM-3200-WF"}
+    am2 = {"ip": "10.7.154.22", "hostname": "AM-RAUM315", "mac": "00107f000002", "model": "AM-3200-WF"}
+    c.post("/api/agent/report", json={"crestron_discovery_ran": True, "crestron_devices": [am1, am2]}, headers=tokens[0])
+    c.post("/api/agent/report", json={"crestron_discovery_ran": True, "crestron_devices": [am2]}, headers=tokens[1])
+
+    found = c.get(f"/api/devices/found-near/{room['id']}").json()
+    assert [f["device"]["hostname"] for f in found] == ["AM-RAUM314", "AM-RAUM315"]
+    assert found[0]["other_rooms"] == [] and found[1]["other_rooms"][0].endswith("/ Raum 3.15")
+    assert c.get(f"/api/devices/found-near/{room['parent_id']}").json() == []
+
+    assert c.post(f"/api/devices/{found[0]['device']['id']}/assign", json={"room_id": room["parent_id"]}).status_code == 400
+    d = c.post(f"/api/devices/{found[0]['device']['id']}/assign", json={"room_id": room["id"]}).json()
+    assert d["room_id"] == room["id"]
+    assert [f["device"]["hostname"] for f in c.get(f"/api/devices/found-near/{room['id']}").json()] == ["AM-RAUM315"]
+    ov = next(r for r in c.get("/api/overview").json() if r["id"] == room["id"])
+    assert ov["cells"]["airmedia"]["state"] != "none"
+
+
 def test_collector_leaves_agent_managed_devices_alone():
     import asyncio
     from datetime import timedelta

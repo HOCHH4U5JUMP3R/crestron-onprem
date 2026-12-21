@@ -6,6 +6,12 @@ export interface Location {
   id: number; name: string; kind: LocationKind; parent_id: number | null; notes: string
   resource_name: string; resource_email: string; credential_profile_id: number | null
 }
+export interface FoundDevice {
+  device: Device
+  last_seen: string
+  other_rooms: string[]
+}
+
 export interface CredentialProfile {
   id: number; name: string; username: string; has_password: boolean; is_default: boolean; used_by: number
 }

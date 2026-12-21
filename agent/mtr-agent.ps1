@@ -39,24 +39,21 @@ function Save-Config {
 # --- Selbstanmeldung mit dem gemeinsamen Registrierungsschluessel ---
 # Hat der Agent noch keinen eigenen Schluessel, meldet er sich mit EnrollKey an. Der Server legt den PC
 # anhand des Hostnamens an (oder findet ihn wieder) und gibt einen eigenen Schluessel zurueck.
-if (-not $config.Token -and $config.EnrollKey) {
-  $enrollBody = @{ hostname = $env:COMPUTERNAME } | ConvertTo-Json
-  $enrolled = Invoke-RestMethod -Method Post -Uri "$($config.ServerUrl.TrimEnd('/'))/api/agent/enroll" `
-    -Body ([Text.Encoding]::UTF8.GetBytes($enrollBody)) -ContentType 'application/json; charset=utf-8' `
-    -Headers @{ 'X-Enroll-Key' = $config.EnrollKey } -TimeoutSec 20
-  $config | Add-Member -NotePropertyName Token -NotePropertyValue $enrolled.token -Force
-  if (-not $DryRun) { Save-Config }
+function Get-PcSerial {
+  # Seriennummer vom Crestron-Typenschild (Registry), sonst die des PC-Herstellers (BIOS)
+  foreach ($key in 'HKLM:\SOFTWARE\Crestron Electronics Inc.\ImageSettings',
+                   'HKLM:\SOFTWARE\WOW6432Node\Crestron Electronics Inc.\ImageSettings',
+                   'HKLM:\SOFTWARE\Crestron Electronics\ImageSettings') {
+    try {
+      $v = "$((Get-ItemProperty -Path $key -Name SerialNumber -ErrorAction Stop).SerialNumber)".Trim()
+      if ($v) { return $v }
+    } catch { }
+  }
+  try { return "$((Get-CimInstance Win32_BIOS -ErrorAction Stop).SerialNumber)".Trim() } catch { return '' }
 }
 
-function Save-Config {
-  $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -Path $ConfigPath
-}
-
-# --- Selbstanmeldung mit dem gemeinsamen Registrierungsschluessel ---
-# Hat der Agent noch keinen eigenen Schluessel, meldet er sich mit EnrollKey an. Der Server legt den PC
-# anhand des Hostnamens an (oder findet ihn wieder) und gibt einen eigenen Schluessel zurueck.
 if (-not $config.Token -and $config.EnrollKey) {
-  $enrollBody = @{ hostname = $env:COMPUTERNAME } | ConvertTo-Json
+  $enrollBody = @{ hostname = $env:COMPUTERNAME; serial = (Get-PcSerial) } | ConvertTo-Json
   $enrolled = Invoke-RestMethod -Method Post -Uri "$($config.ServerUrl.TrimEnd('/'))/api/agent/enroll" `
     -Body ([Text.Encoding]::UTF8.GetBytes($enrollBody)) -ContentType 'application/json; charset=utf-8' `
     -Headers @{ 'X-Enroll-Key' = $config.EnrollKey } -TimeoutSec 20
@@ -128,8 +125,18 @@ if (-not $DryRun -and $callEvents.Count) {
 # Speaker status : Unhealthy." Das ist genauer als jede eigene Geraetesuche.
 $mtrHardware = $null
 $mtrHardwareAt = $null
+$mtrAccount = ''
+$mtrDisplayName = ''
 try {
-  $hw = Get-WinEvent -LogName 'Skype Room System' -MaxEvents 300 -ErrorAction Stop |
+  $mtrEvents = @(Get-WinEvent -LogName 'Skype Room System' -MaxEvents 300 -ErrorAction Stop)
+  # Heartbeat enthaelt das Ressourcenkonto des Raums ("Alias") und seinen Anzeigenamen
+  $hb = $mtrEvents | Where-Object { $_.Message -match '"OperationName"\s*:\s*"Heartbeat"' } | Select-Object -First 1
+  if ($hb) {
+    $hbData = $hb.Message | ConvertFrom-Json
+    $mtrAccount = "$($hbData.Alias)".Trim()
+    $mtrDisplayName = "$($hbData.DisplayName)".Trim()
+  }
+  $hw = $mtrEvents |
     Where-Object { $_.Message -match '"OperationName"\s*:\s*"HardwareCheck"' } | Select-Object -First 1
   if ($hw) {
     $desc = ($hw.Message | ConvertFrom-Json).Description
@@ -375,6 +382,11 @@ if ($crestronRan) {
   $user = if ($serverConfig) { "$($serverConfig.crestron_username)" } else { '' }
   $pass = if ($serverConfig) { "$($serverConfig.crestron_password)" } else { '' }
   $verifyTls = $serverConfig -and $serverConfig.crestron_verify_tls
+  # Geraete mit eigenen Zugangsdaten (im Webinterface auf der Geraeteseite gepflegt), nach MAC-Adresse
+  $deviceCreds = @{}
+  if ($serverConfig -and $serverConfig.device_credentials) {
+    foreach ($dc in @($serverConfig.device_credentials)) { $deviceCreds["$($dc.mac)"] = $dc }
+  }
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   if (-not $verifyTls) { [CrestronTls]::TrustAll() }
   try {
@@ -385,9 +397,11 @@ if ($crestronRan) {
                           paired = $paired }
       # Per API nur die Geraete dieses Raums abfragen, nicht die der Nachbarraeume im selben Subnetz
       $mine = $paired -or ($d.mac -and $roomMacs -contains $d.mac)
-      if ($mine -and $user) {
+      $u = $user; $pw = $pass
+      if ($d.mac -and $deviceCreds.ContainsKey($d.mac)) { $u = "$($deviceCreds[$d.mac].username)"; $pw = "$($deviceCreds[$d.mac].password)" }
+      if ($mine -and $u) {
         try {
-          $api = Get-CresNextInfo -Ip $d.ip -User $user -Pass $pass
+          $api = Get-CresNextInfo -Ip $d.ip -User $u -Pass $pw
           foreach ($k in 'model', 'serial', 'mac', 'firmware', 'hostname') { if ($api.$k) { $item[$k] = $api.$k } }
           $item.api_ok = $true
         } catch {
@@ -416,16 +430,7 @@ try {
 }
 
 # Seriennummer vom Crestron-Typenschild steht in der Registry; im BIOS steht die des PC-Herstellers
-$serial = ''
-foreach ($key in 'HKLM:\SOFTWARE\Crestron Electronics Inc.\ImageSettings',
-                 'HKLM:\SOFTWARE\WOW6432Node\Crestron Electronics Inc.\ImageSettings',
-                 'HKLM:\SOFTWARE\Crestron Electronics\ImageSettings') {
-  try {
-    $serial = "$((Get-ItemProperty -Path $key -Name SerialNumber -ErrorAction Stop).SerialNumber)".Trim()
-  } catch { }
-  if ($serial) { break }
-}
-if (-not $serial -and $bios) { $serial = "$($bios.SerialNumber)".Trim() }
+$serial = Get-PcSerial
 
 $report = [ordered]@{
   hostname        = $env:COMPUTERNAME
@@ -443,6 +448,8 @@ $report = [ordered]@{
   call_events     = @($callEvents)
   mtr_hardware    = $mtrHardware
   mtr_hardware_at = $mtrHardwareAt
+  mtr_account     = $mtrAccount
+  mtr_display_name = $mtrDisplayName
   pending_reboot  = $pendingReboot
   disk_free_gb    = if ($disk) { [math]::Round($disk.FreeSpace / 1GB, 1) } else { $null }
   peripherals     = @($peripherals)
@@ -469,9 +476,14 @@ try {
   Invoke-RestMethod -Method Post -Uri "$serverBase/api/agent/report" -Body ([Text.Encoding]::UTF8.GetBytes($json)) `
     -ContentType 'application/json; charset=utf-8' -Headers $agentHeaders -TimeoutSec 20 | Out-Null
 } catch {
-  # Schluessel ungueltig (z. B. PC im Webinterface geloescht): beim naechsten Lauf neu anmelden
+  # 401: Schluessel ungueltig (z. B. PC im Webinterface geloescht)
+  # 409: Schluessel gehoert zu einem anderen PC (z. B. agent-config.json kopiert oder -Token vertauscht)
+  # In beiden Faellen beim naechsten Lauf mit dem Registrierungsschluessel neu anmelden.
   $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
-  if ($code -eq 401 -and $config.EnrollKey) {
+  if ($code -eq 409 -and -not $config.EnrollKey) {
+    throw "Der Agent-Schluessel gehoert zu einem anderen PC. Agent mit -EnrollKey neu installieren."
+  }
+  if (($code -in @(401, 409)) -and $config.EnrollKey) {
     $config | Add-Member -NotePropertyName Token -NotePropertyValue '' -Force
     Save-Config
   }

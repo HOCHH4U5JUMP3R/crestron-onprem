@@ -38,6 +38,7 @@ async function logout() {
       <RouterLink to="/inventory">Inventar</RouterLink>
       <RouterLink to="/analytics">Auswertung</RouterLink>
       <RouterLink to="/users">Benutzer</RouterLink>
+      <RouterLink to="/settings">Einstellungen</RouterLink>
     </nav>
     <button class="link" @click="logout">Abmelden</button>
   </header>

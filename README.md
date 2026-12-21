@@ -120,9 +120,9 @@ In der `.env` mindestens diese Werte setzen (alle Werte erklärt unter [Konfigur
 | `DB_PASSWORD` | beliebiges langes Passwort |
 | `APP_SECRET` | Ausgabe von `openssl rand -hex 32` |
 | `ADMIN_PASSWORD` | Passwort für den ersten Administrator |
-| `AGENT_ENROLL_KEY` | Ausgabe von `openssl rand -hex 24` |
+| `AGENT_ENROLL_KEY` (Web) | Ausgabe von `openssl rand -hex 24` |
 | `CRESTRON_USERNAME`, `CRESTRON_PASSWORD` | das einheitliche Admin-Konto der Crestron-Geräte |
-| `KIOSK_KEY` | Ausgabe von `openssl rand -hex 16`, für die Wandanzeige |
+| `KIOSK_KEY` (Web) | Ausgabe von `openssl rand -hex 16`, für die Wandanzeige |
 
 Dann starten:
 
@@ -138,7 +138,12 @@ Beide Container (`app` und `db`) müssen den Status `running` bzw. `healthy` hab
 1. Im Browser `http://<server>` öffnen. `<server>` ist der DNS-Name oder die Adresse des Windows-PCs.
 2. Mit `ADMIN_USERNAME` und `ADMIN_PASSWORD` anmelden.
 3. Unter **Benutzer** das Konto für die zweite Person anlegen.
-4. Unter **Räume** die Standorte, Gebäude und Räume anlegen.
+4. Unter **Einstellungen** die Crestron-Zugangsdaten prüfen (siehe [Einstellungen im Webinterface](#einstellungen-im-webinterface)).
+5. Unter **Räume** mit **+ Standort** beginnen, dann im Standort über **Hinzufügen** Gebäude, Etagen und Räume
+   anlegen. Mehrere Namen auf einmal: einen pro Zeile eintragen. Bei Räumen gibt es zusätzlich die Felder
+   **Meetingraum** (Name in Outlook/Teams) und **Outlook-Ressource** (E-Mail-Adresse des Raumpostfachs).
+   Bleiben sie leer, trägt der Agent das Ressourcenkonto der Teams-Rooms-App selbst ein, sobald der PC dem Raum
+   zugeordnet ist. Von Hand eingetragene Werte überschreibt er nicht.
 
 ### Schritt 6: VM-Autostart einrichten
 
@@ -176,10 +181,10 @@ Das Passwort des Kontos wird einmal abgefragt. Nach einer Passwortänderung das 
 Auf dem Windows-PC eine Verknüpfung mit diesem Ziel anlegen und in den Autostart-Ordner (`shell:startup`) legen:
 
 ```
-"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk "http://localhost/#/wall?key=<KIOSK_KEY>" --edge-kiosk-type=fullscreen --autoplay-policy=no-user-gesture-required --no-first-run
+"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk "http://localhost/#/wall?key=<Schlüssel>" --edge-kiosk-type=fullscreen --autoplay-policy=no-user-gesture-required --no-first-run
 ```
 
-Edge startet dann nach jeder Anmeldung im Vollbild mit der Wandanzeige. `--autoplay-policy` erlaubt den Alarmton
+Den Schlüssel erzeugst und kopierst du unter **Einstellungen → Wandanzeige**. Edge startet dann nach jeder Anmeldung im Vollbild mit der Wandanzeige. `--autoplay-policy` erlaubt den Alarmton
 ohne vorherigen Klick. Beenden mit Alt+F4.
 
 ## Einrichtung der Teams-Rooms-PCs
@@ -210,7 +215,9 @@ Das Skript
 - richtet die geplante Aufgabe **CrestronOnPrem-Agent** ein, die den Agent jede Minute als SYSTEM startet.
 
 Beim ersten Lauf meldet sich der Agent mit dem Registrierungsschlüssel beim Server an. Der Server legt den PC mit
-seinem Hostnamen an und gibt ihm einen eigenen Schlüssel. Erneutes Ausführen des Skripts aktualisiert Agent,
+seinem Hostnamen an und gibt ihm einen eigenen Schlüssel. Dieser Schlüssel gehört nur zu diesem PC: Meldet sich
+ein anderer Rechner damit, lehnt der Server das ab. Deshalb immer mit `-EnrollKey` installieren und nie die
+`agent-config.json` eines anderen PCs kopieren. Erneutes Ausführen des Skripts aktualisiert Agent,
 Konfiguration und Aufgabe; der PC wird dabei am Hostnamen wiedererkannt.
 
 ### Schritt 2: Installation prüfen
@@ -259,6 +266,10 @@ Danach den PC im Webinterface löschen.
 
 Die Datei `.env` liegt im Projektordner auf der VM. Nach jeder Änderung übernehmen mit `docker compose up -d`.
 
+Die mit **(Web)** markierten Werte sind nur Startwerte: Sie lassen sich unter **Einstellungen** im Webinterface
+ändern, und der Wert aus dem Webinterface hat Vorrang. Für den Alltag muss also niemand auf den Server.
+**Auf .env zurücksetzen** in der jeweiligen Karte holt wieder den Wert aus der Datei.
+
 **Wichtig:** Enthält ein Wert ein `$`, muss er in einfache Anführungszeichen, z. B. `CRESTRON_PASSWORD='Ab$12'`.
 Sonst liest Docker Compose das `$` als Variable und schneidet den Wert ab.
 
@@ -276,10 +287,10 @@ Sonst liest Docker Compose das `$` als Variable und schneidet den Wert ab.
 | Variable | Bedeutung | Standard |
 | --- | --- | --- |
 | `AGENT_ENROLL_KEY` | Gemeinsamer Registrierungsschlüssel. Agents melden sich damit selbst an und bekommen einen eigenen Schlüssel. Leer = Selbstanmeldung aus; dann braucht jeder PC einen Schlüssel, der auf seiner Geräteseite erzeugt wird. | leer |
-| `CRESTRON_USERNAME` | Admin-Konto der Crestron-Geräte. Der Server gibt es an die Agents weiter, damit sie Touchpanel und AirMedia abfragen können. | leer |
+| `CRESTRON_USERNAME` | Admin-Konto der Crestron-Geräte. Wird beim ersten Start als Profil „Standard“ übernommen; danach werden Zugangsdaten nur noch unter **Einstellungen → Crestron-Zugangsdaten** gepflegt. | leer |
 | `CRESTRON_PASSWORD` | Passwort dazu | leer |
 | `CRESNEXT_VERIFY_TLS` | Zertifikate der Crestron-Geräte prüfen. Die Geräte nutzen meist selbstsignierte Zertifikate, daher `false`. | `false` |
-| `AGENT_TIMEOUT` | Sekunden ohne Meldung, nach denen ein Teams-Rooms-PC als offline gilt | `300` |
+| `AGENT_TIMEOUT` (Web) | Sekunden ohne Meldung, nach denen ein Teams-Rooms-PC als offline gilt | `300` |
 | `COLLECTOR_INTERVAL` | Sekunden zwischen zwei Prüfdurchläufen des Servers (Überwachung, Alarme) | `60` |
 
 ### Webinterface und Wandanzeige
@@ -288,23 +299,23 @@ Sonst liest Docker Compose das `$` als Variable und schneidet den Wert ab.
 | --- | --- | --- |
 | `HTTP_PORT` | Port des Webinterfaces und der Agent-Schnittstelle in der VM. Bei Änderung auch die Port-Weiterleitung in VirtualBox anpassen. | `80` |
 | `KIOSK_KEY` | Schlüssel für die Wandanzeige (`/#/wall?key=<KIOSK_KEY>`). Erlaubt nur das Lesen von Übersicht und Alarmen. Leer = Wandanzeige aus. | leer |
-| `PUBLIC_URL` | Adresse des Webinterfaces, z. B. `http://<server>`. Wird für den Link „Raum öffnen“ in Teams-Nachrichten gebraucht. | leer |
+| `PUBLIC_URL` (Web) | Adresse des Webinterfaces, z. B. `http://<server>`. Wird für den Link „Raum öffnen“ in Teams-Nachrichten gebraucht. | leer |
 
 ### Auswertung
 
 | Variable | Bedeutung | Standard |
 | --- | --- | --- |
-| `TIMEZONE` | Zeitzone für Tages- und Wochengrenzen | `Europe/Berlin` |
-| `WORK_START` | Beginn der Arbeitszeit für die Auslastung, volle Stunde 0–23 | `7` |
-| `WORK_END` | Ende der Arbeitszeit, volle Stunde 1–24, größer als `WORK_START` | `18` |
-| `WORK_DAYS` | Arbeitstage als Zahlen, mit Komma getrennt: 1 = Montag … 7 = Sonntag | `1,2,3,4,5` |
+| `TIMEZONE` (Web) | Zeitzone für Tages- und Wochengrenzen | `Europe/Berlin` |
+| `WORK_START` (Web) | Beginn der Arbeitszeit für die Auslastung, volle Stunde 0–23 | `7` |
+| `WORK_END` (Web) | Ende der Arbeitszeit, volle Stunde 1–24, größer als `WORK_START` | `18` |
+| `WORK_DAYS` (Web) | Arbeitstage als Zahlen, mit Komma getrennt: 1 = Montag … 7 = Sonntag | `1,2,3,4,5` |
 
 ### Alarme
 
 | Variable | Bedeutung | Standard |
 | --- | --- | --- |
-| `ALERT_DELAY` | Sekunden, die ein Problem bestehen muss, bevor ein Alarm ausgelöst wird. Verhindert Alarme bei kurzen Aussetzern. | `300` |
-| `TEAMS_WEBHOOK_URL` | Optional: Webhook-Adresse eines Teams-Workflows. Alarme gehen dann zusätzlich als Karte in den Kanal. In einfache Anführungszeichen setzen. | leer |
+| `ALERT_DELAY` (Web) | Sekunden, die ein Problem bestehen muss, bevor ein Alarm ausgelöst wird. Verhindert Alarme bei kurzen Aussetzern. | `300` |
+| `TEAMS_WEBHOOK_URL` (Web) | Optional: Webhook-Adresse eines Teams-Workflows. Alarme gehen dann zusätzlich als Karte in den Kanal. In einfache Anführungszeichen setzen. | leer |
 | `HTTPS_PROXY` | Optional: Proxy, falls der Server nur darüber ins Internet kommt (nur für Teams nötig), z. B. `http://<proxy>:<port>` | leer |
 
 ### Datensicherung
@@ -352,6 +363,7 @@ Mikrofon und Lautsprecher prüft das System ohnehin über die Hardware-Prüfung 
 | --- | --- |
 | PC: Hostname, Seriennummer, MAC, IP, Windows-Version, Laufzeit, freier Speicher, ausstehender Neustart | Windows |
 | Teams-Rooms-App läuft, App-Version | Prozessliste |
+| Ressourcenkonto des Raums (E-Mail, Anzeigename) | Ereignisprotokoll „Skype Room System“ (Heartbeat) |
 | Meeting läuft (Beginn und Ende) | Protokoll der Teams-Rooms-App (`TeamsCallState`) |
 | Kamera, Mikrofon, Lautsprecher | Hardware-Prüfung der Teams-Rooms-App im Ereignisprotokoll „Skype Room System“ |
 | Displays: Hersteller, Modell, Seriennummer | Windows über HDMI (EDID) |
@@ -363,13 +375,33 @@ Mikrofon und Lautsprecher prüft das System ohnehin über die Hardware-Prüfung 
 | --- | --- |
 | **Übersicht** | Offene Alarme und alle Räume mit Ampeln. Klick auf einen Raum öffnet die Raumseite. |
 | **Alarme** | Offene Alarme zum Quittieren und der Verlauf |
-| **Räume** | Standorte, Gebäude und Räume anlegen und bearbeiten |
+| **Räume** | Baum aus Standort, Gebäude, Etage und Raum mit Suche und Status; rechts Bearbeiten, Verschieben, mehrere Räume auf einmal anlegen, Zugangsdaten zuweisen |
 | **Geräte** | Alle Geräte, Filter nach Raum und „Ohne Raum (neu gefunden)“ |
 | **Inventar** | Seriennummern, MAC-Adressen und Firmware, mit Export |
 | **Auswertung** | Verfügbarkeit und Meetingzeit je Raum |
 | **Benutzer** | Konten für das Webinterface |
+| **Einstellungen** | Crestron-Zugangsdaten, Registrierungsschlüssel, Wandanzeige, Alarme, Arbeitszeit |
 
 ![Raumseite](docs/images/raumseite.png)
+
+![Räume](docs/images/raeume.png)
+
+### Einstellungen im Webinterface
+
+![Einstellungen](docs/images/einstellungen.png)
+
+**Crestron-Zugangsdaten mit unterschiedlichen Passwörtern.** Zugangsdaten sind Profile (Name, Benutzer, Passwort).
+Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt. So wird entschieden, welches Profil ein
+Gerät bekommt, die erste Stufe, die etwas festlegt, gewinnt:
+
+1. Eigene Zugangsdaten auf der Geräteseite (für einzelne Ausreißer)
+2. Profil am Raum
+3. Profil an Etage, Gebäude oder Standort (vererbt sich nach unten)
+4. Das Standardprofil
+
+Ein Profil weist du unter **Räume** im Feld **Crestron-Zugangsdaten** zu. Unter dem Feld steht, welches Profil
+tatsächlich gilt und woher es kommt. Die Agents holen sich die Zugangsdaten bei jeder Meldung, Änderungen wirken
+also innerhalb von etwa einer Minute, ohne dass auf den PCs etwas passieren muss.
 
 ### Alarme
 
@@ -453,6 +485,7 @@ cat backup.log                   # Datensicherung
 | VM bekommt bei Netzwerkbrücke keine Adresse | Der Switch-Port nutzt Network Access Control und kennt die MAC der VM nicht. VM auf NAT stellen (siehe Schritt 2). |
 | „permission denied … docker.sock“ | Benutzer ist nicht in der Gruppe `docker`: `sudo usermod -aG docker $USER`, neu anmelden. |
 | Touchpanel: „API-Abfrage fehlgeschlagen: Anmeldung fehlgeschlagen“ | `CRESTRON_USERNAME`/`CRESTRON_PASSWORD` in der `.env` prüfen, danach `docker compose up -d`. Auf `$` im Passwort achten. Anmeldung an der Weboberfläche des Panels mit denselben Daten testen. |
+| „Agent-Schlüssel gehört zu … nicht zu …“ (409) bzw. Warnung „Agent-Schlüssel wird auch von … benutzt“ | Ein PC wurde mit dem Schlüssel eines anderen PCs installiert (`-Token` statt `-EnrollKey` oder kopierte `agent-config.json`). Der Server lehnt seine Meldungen ab. Den betroffenen PC mit `-EnrollKey` neu installieren; er bekommt dann einen eigenen Eintrag. |
 | Neuer PC erscheint nicht | Testlauf mit `-DryRun` am PC; `errors` ansehen. `AGENT_ENROLL_KEY` am Server gesetzt und identisch? |
 | Teams-Rooms-App „läuft nicht“, während ein Admin angemeldet ist | Normal: Bei Admin-Anmeldung ist die App beendet. |
 | Meeting wird nicht erkannt | `tools/meeting-debug.ps1 -Install` am PC starten, Meeting durchführen und `C:\ProgramData\CrestronOnPrem\meeting-debug.log` auswerten. Die letzte Meldung des Agents steht in `last-report.json`. |

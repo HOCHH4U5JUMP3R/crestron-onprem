@@ -72,7 +72,7 @@ def wallboard(db: Session = Depends(get_db)):
     for r in room_list:
         st = states.get(r.id)
         tiles.append({
-            "id": r.id, "name": r.name, "path": location_path(r), "status": worst_status(list(r.devices)).value,
+            "id": r.id, "name": r.name, "path": location_path(r), "resource_name": r.resource_name or "", "status": worst_status(list(r.devices)).value,
             "in_meeting": any((d.details or {}).get("in_meeting") for d in r.devices),
             "alarm": None if st is None else ("acked" if st.ack_at else "open"),
             "problems": st.problems if st else [],

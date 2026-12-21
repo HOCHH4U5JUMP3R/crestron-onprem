@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import current_user
 from ..db import get_db
-from ..models import Location, LocationKind
+from ..models import CredentialProfile, Location, LocationKind
 from ..schemas import LocationIn, LocationOut
 
 router = APIRouter(prefix="/api/locations", tags=["Standorte und Raeume"], dependencies=[Depends(current_user)])
@@ -18,7 +18,13 @@ ALLOWED_PARENT = {
 }
 
 
+def _check_profile(db: Session, body: LocationIn) -> None:
+    if body.credential_profile_id is not None and db.get(CredentialProfile, body.credential_profile_id) is None:
+        raise HTTPException(400, "Zugangsdaten-Profil nicht gefunden")
+
+
 def _check_parent(db: Session, body: LocationIn, self_id: int | None = None) -> None:
+    _check_profile(db, body)
     parent = db.get(Location, body.parent_id) if body.parent_id else None
     if body.parent_id and parent is None:
         raise HTTPException(400, "Uebergeordneter Eintrag nicht gefunden")

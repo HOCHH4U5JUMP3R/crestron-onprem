@@ -2,7 +2,15 @@ export type Status = 'online' | 'warning' | 'offline' | 'unknown'
 export type LocationKind = 'site' | 'building' | 'floor' | 'room'
 export type DeviceKind = 'cresnext' | 'samsung_mdc' | 'mtr_pc' | 'ping' | 'manual'
 
-export interface Location { id: number; name: string; kind: LocationKind; parent_id: number | null; notes: string }
+export interface Location {
+  id: number; name: string; kind: LocationKind; parent_id: number | null; notes: string
+  resource_name: string; resource_email: string; credential_profile_id: number | null
+}
+export interface CredentialProfile {
+  id: number; name: string; username: string; has_password: boolean; is_default: boolean; used_by: number
+}
+export interface SettingValue<T = any> { value: T; source: 'env' | 'web'; env: T }
+export type SettingsMap = Record<string, SettingValue>
 export interface Device {
   id: number; name: string; kind: DeviceKind; ip: string; room_id: number | null
   model: string; serial: string; mac: string; firmware: string; hostname: string; notes: string
@@ -15,6 +23,7 @@ export interface RoomOverview {
   id: number; name: string; path: string; status: Status; device_count: number; offline_count: number; in_meeting: boolean
   pc_uptime_seconds: number | null; pc_disk_free_gb: number | null
   status_reason: string
+  resource_name: string; resource_email: string
   cells: Record<string, RoomCell>
 }
 export type CellState = Status | 'none'
@@ -36,7 +45,9 @@ export function formatUptime(seconds: number | null | undefined): string {
 export interface User { id: number; username: string }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  constructor(public status: number, message: string, public detail?: unknown) {
+    super(message)
+  }
 }
 
 /** Wandanzeige: Schluessel aus #/wall?key=..., nur lesend, ohne Anmeldung */
@@ -58,12 +69,15 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   }
   if (!res.ok) {
     let msg = `Fehler ${res.status}`
+    let detail: unknown
     try {
       const data = await res.json()
+      detail = data.detail
       if (typeof data.detail === 'string') msg = data.detail
       else if (Array.isArray(data.detail)) msg = data.detail.map((d: any) => d.msg).join(', ')
+      else if (data.detail && typeof data.detail === 'object') msg = Object.values(data.detail).join(', ')
     } catch { /* keine JSON-Antwort */ }
-    throw new ApiError(res.status, msg)
+    throw new ApiError(res.status, msg, detail)
   }
   return res.json() as Promise<T>
 }
@@ -103,7 +117,7 @@ export interface AlertsResponse { open: OpenAlert[]; history: AlertHistory[]; te
 
 export interface WallRoom {
   id: number; name: string; path: string; status: Status; in_meeting: boolean
-  alarm: 'open' | 'acked' | null; problems: string[]
+  alarm: 'open' | 'acked' | null; problems: string[]; resource_name: string
 }
 export interface WallDay { day: string; date: string; meetings: number; meeting_hours: number; alarms: number; future: boolean }
 export interface Wallboard {

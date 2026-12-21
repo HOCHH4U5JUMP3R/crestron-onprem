@@ -48,9 +48,15 @@ def _load(device_id: int | None = None) -> list[Target]:
         q = select(Device).where(Device.kind != DeviceKind.manual)
         if device_id is not None:
             q = q.where(Device.id == device_id)
-        return [Target(d.id, d.kind, d.ip, d.username, decrypt(d.password_enc), d.mdc_id, d.last_seen,
-                       str((d.details or {}).get("agent_report_at") or ""))
-                for d in db.scalars(q)]
+        from ..runtime_settings import credentials_for_room
+        out = []
+        for d in db.scalars(q):
+            user, password = d.username, decrypt(d.password_enc)
+            if d.kind == DeviceKind.cresnext and not user:
+                user, password = credentials_for_room(db, d.room)   # Profil von Raum/Gebaeude/Standort
+            out.append(Target(d.id, d.kind, d.ip, user, password, d.mdc_id, d.last_seen,
+                              str((d.details or {}).get("agent_report_at") or "")))
+        return out
 
 
 def _fresh(ts) -> bool:

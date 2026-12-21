@@ -32,7 +32,7 @@ const shown = computed(() => {
   const order = { offline: 0, warning: 1, unknown: 2, online: 3 }
   const f = filter.value.toLowerCase()
   return rooms.value
-    .filter((r) => !f || `${r.path} ${r.name}`.toLowerCase().includes(f))
+    .filter((r) => !f || `${r.path} ${r.name} ${r.resource_name} ${r.resource_email}`.toLowerCase().includes(f))
     .filter((r) => !onlyProblems.value || r.status === 'offline' || r.status === 'warning')
     .sort((a, b) => order[a.status] - order[b.status] || a.path.localeCompare(b.path) || a.name.localeCompare(b.name))
 })
@@ -68,7 +68,7 @@ onUnmounted(() => window.clearInterval(timer))
       <tr v-for="r in shown" :key="r.id" :class="{ clickable: !props.wall }" @click="!props.wall && router.push(`/room/${r.id}`)">
         <td>
           <span class="dot" :class="r.status" /><strong>{{ r.name }}</strong>
-          <div class="muted">{{ r.path || '–' }}</div>
+          <div class="muted">{{ r.path || '–' }}<template v-if="r.resource_name"> · {{ r.resource_name }}</template></div>
           <div v-if="r.status_reason && r.status !== 'online'" class="reason">{{ r.status_reason }}</div>
         </td>
         <td><span v-if="r.in_meeting" class="tag">läuft</span><span v-else class="muted">–</span></td>

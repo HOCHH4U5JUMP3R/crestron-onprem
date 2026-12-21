@@ -330,10 +330,16 @@ function Get-FirstValue($Object, [string[]]$Names) {
   ''
 }
 
+# Formular selbst kodieren: Die Kodierung von PowerShell 5.1 fuer Hashtables laesst Sonderzeichen im
+# Passwort teilweise unkodiert, die Panels lehnen die Anmeldung dann mit 403 ab.
+function ConvertTo-FormBody([System.Collections.Specialized.OrderedDictionary]$Fields) {
+  ($Fields.GetEnumerator() | ForEach-Object { [Uri]::EscapeDataString("$($_.Key)") + '=' + [Uri]::EscapeDataString("$($_.Value)") }) -join '&'
+}
+
 # Fuehrt eine Anfrage aus und liefert auch bei 3xx/4xx die Antwort (Status, Header) statt nur eines Fehlers.
 function Invoke-CresNextRequest([string]$Uri, $Session, [hashtable]$Headers, [string]$Method = 'Get', $Body = $null, [switch]$NoRedirect) {
   $p = @{ Uri = $Uri; WebSession = $Session; Headers = $Headers; Method = $Method; UseBasicParsing = $true; TimeoutSec = 8; ErrorAction = 'Stop' }
-  if ($Body) { $p.Body = $Body }
+  if ($Body) { $p.Body = $Body; $p.ContentType = 'application/x-www-form-urlencoded' }
   if ($NoRedirect) { $p.MaximumRedirection = 0 }
   try {
     $r = Invoke-WebRequest @p
@@ -365,7 +371,7 @@ function Get-CresNextInfo([string]$Ip, [string]$User, [string]$Pass) {
   $h = @{ Origin = $base; Referer = "$base/userlogin.html" }
   $r0 = Invoke-CresNextRequest "$base/userlogin.html" $session $h
   if ($r0.Status -ge 400) { throw "Anmeldeseite: HTTP $($r0.Status)" }
-  $r = Invoke-CresNextRequest "$base/userlogin.html" $session $h 'Post' @{ login = $User; passwd = $Pass } -NoRedirect
+  $r = Invoke-CresNextRequest "$base/userlogin.html" $session $h 'Post' (ConvertTo-FormBody ([ordered]@{ login = $User; passwd = $Pass })) -NoRedirect
   $cookies = @($session.Cookies.GetCookies($base) | ForEach-Object { $_.Name })
   if (-not ($cookies -contains 'userstr' -or $cookies -contains 'AuthByPasswd')) {
     if ($r.Status -eq 403) { throw 'Anmeldung abgelehnt (HTTP 403): Passwort falsch oder Konto nach Fehlversuchen gesperrt' }
@@ -395,7 +401,7 @@ function Get-CresNextInfo([string]$Ip, [string]$User, [string]$Pass) {
       hostname = $hostname
     }
   } finally {
-    try { Invoke-CresNextRequest "$base/logout" $session $h | Out-Null } catch { }
+    try { Invoke-CresNextRequest "$base/logout" $session $h -NoRedirect | Out-Null } catch { }
   }
 }
 

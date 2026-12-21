@@ -368,7 +368,7 @@ function Get-CresNextInfo([string]$Ip, [string]$User, [string]$Pass) {
   $r = Invoke-CresNextRequest "$base/userlogin.html" $session $h 'Post' @{ login = $User; passwd = $Pass } -NoRedirect
   $cookies = @($session.Cookies.GetCookies($base) | ForEach-Object { $_.Name })
   if (-not ($cookies -contains 'userstr' -or $cookies -contains 'AuthByPasswd')) {
-    if ($r.Status -eq 403) { throw 'Anmeldung: HTTP 403 (Konto gesperrt nach Fehlversuchen oder kein Administrator?)' }
+    if ($r.Status -eq 403) { throw 'Anmeldung abgelehnt (HTTP 403): Passwort falsch oder Konto nach Fehlversuchen gesperrt' }
     throw "Anmeldung fehlgeschlagen (HTTP $($r.Status), Benutzer oder Passwort falsch?)"
   }
   # Das Token steht je nach Firmware in der Login-Antwort oder erst in der naechsten Seite
@@ -423,6 +423,16 @@ if ($crestronRan) {
   }
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   if (-not $verifyTls) { [CrestronTls]::TrustAll() }
+  # Fehlgeschlagene Anmeldungen merken: Crestron-Geraete sperren das Konto nach mehreren Fehlversuchen.
+  # Mit denselben Zugangsdaten wird es erst nach 30 Minuten wieder versucht; neue Zugangsdaten sofort.
+  $loginFailPath = Join-Path (Split-Path -Parent $ConfigPath) 'crestron-login-failures.json'
+  $loginFails = @{}
+  try {
+    if (Test-Path $loginFailPath) {
+      (Get-Content -Raw $loginFailPath | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $loginFails[$_.Name] = $_.Value }
+    }
+  } catch { }
+  $sha = [Security.Cryptography.SHA256]::Create()
   try {
     foreach ($d in @($discovered | Select-Object -First 50)) {
       $paired = $peers -contains $d.ip
@@ -433,20 +443,32 @@ if ($crestronRan) {
       $mine = $paired -or ($d.mac -and $roomMacs -contains $d.mac)
       $u = $user; $pw = $pass
       if ($d.mac -and $deviceCreds.ContainsKey($d.mac)) { $u = "$($deviceCreds[$d.mac].username)"; $pw = "$($deviceCreds[$d.mac].password)" }
-      if ($mine -and $u) {
+      $credKey = "$($d.mac)|$($d.ip)"
+      $credHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$u`n$pw"))).Replace('-', '')
+      $fail = $loginFails[$credKey]
+      $retryAt = if ($fail -and $fail.hash -eq $credHash) { ([datetime]$fail.time).AddMinutes(30) } else { $null }
+      if ($mine -and $u -and $retryAt -and $retryAt -gt (Get-Date)) {
+        $item.api_ok = $false
+        $item.api_error = "$($fail.error) - neuer Versuch ab $($retryAt.ToString('HH:mm')) oder sofort nach Aenderung der Zugangsdaten"
+      } elseif ($mine -and $u) {
         try {
           $api = Get-CresNextInfo -Ip $d.ip -User $u -Pass $pw
+          $loginFails.Remove($credKey)
           foreach ($k in 'model', 'serial', 'mac', 'firmware', 'hostname') { if ($api.$k) { $item[$k] = $api.$k } }
           $item.api_ok = $true
         } catch {
           $item.api_ok = $false
           $item.api_error = "$($_.Exception.Message)"
+          if ($item.api_error -like 'Anmeldung*') {
+            $loginFails[$credKey] = @{ hash = $credHash; time = (Get-Date).ToString('o'); error = $item.api_error }
+          }
         }
       }
       $crestronDevices += [pscustomobject]$item
     }
   } finally {
     if (-not $verifyTls) { [CrestronTls]::Reset() }
+    try { $loginFails | ConvertTo-Json -Depth 3 | Set-Content -Encoding UTF8 -Path $loginFailPath } catch { }
   }
 }
 

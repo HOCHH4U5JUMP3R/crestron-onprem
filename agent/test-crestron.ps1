@@ -63,6 +63,12 @@ function Token($r) {
 Write-Host "`nTest von $base als $User`n"
 Step '1 Anmeldeseite' "$base/userlogin.html" | Out-Null
 $login = Step '2 Anmeldung' "$base/userlogin.html" 'Post' @{ login = $User; passwd = $Pass } -NoRedirect
+$names = @($session.Cookies.GetCookies($base) | ForEach-Object { $_.Name })
+if (-not ($names -contains 'userstr' -or $names -contains 'AuthByPasswd')) {
+  Write-Host "`nAnmeldung abgelehnt. Das Panel hat das Passwort nicht akzeptiert oder das Konto ist gesperrt." -ForegroundColor Red
+  Write-Host "Mit denselben Daten im Browser anmelden: https://$Ip"
+  exit 1
+}
 $token = Token $login
 if (-not $token) { $token = Token (Step '2b Startseite' "$base/") }
 Write-Host ("   XSRF-Token erhalten: {0}" -f $(if ($token) { 'ja' } else { 'nein' })) -ForegroundColor $(if ($token) { 'Green' } else { 'Yellow' })

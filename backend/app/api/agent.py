@@ -10,7 +10,8 @@ from ..config import settings
 from ..db import get_db
 from ..models import Device, DeviceKind, DeviceStatus, Location, utcnow
 from ..schemas import AgentEnroll, AgentReport
-from ..security import hash_token, new_agent_token
+from ..runtime_settings import credentials_for_room
+from ..security import decrypt, hash_token, new_agent_token
 from ..services import apply_agent_crestron, normalize_mac, room_crestron_macs, set_status, set_usage, update_inventory
 
 router = APIRouter(prefix="/api/agent", tags=["Agent"])
@@ -60,9 +61,20 @@ def enroll(body: AgentEnroll, x_enroll_key: str = Header(default=""), db: Sessio
 def config(x_agent_token: str = Header(default=""), db: Session = Depends(get_db)):
     """Einstellungen fuer den Agent, die zentral gepflegt werden (u. a. das Crestron-Admin-Konto)."""
     device = _agent_device(x_agent_token, db)
+    room = db.get(Location, device.room_id) if device.room_id else None
+    user, password = credentials_for_room(db, room)
+    # Geraete mit eigenen Zugangsdaten (auf der Geraeteseite gepflegt), erkannt an der MAC-Adresse
+    overrides = []
+    if room is not None:
+        for d in db.scalars(select(Device).where(Device.room_id == room.id, Device.kind == DeviceKind.cresnext,
+                                                 Device.username != "")):
+            if normalize_mac(d.mac):
+                overrides.append({"mac": normalize_mac(d.mac), "username": d.username,
+                                  "password": decrypt(d.password_enc)})
     return {
-        "crestron_username": settings.crestron_username,
-        "crestron_password": settings.crestron_password,
+        "crestron_username": user,
+        "crestron_password": password,
+        "device_credentials": overrides,
         "crestron_verify_tls": settings.cresnext_verify_tls,
         # Nur diese Geraete (und mit dem PC verbundene) fragt der Agent per API ab
         "room_macs": room_crestron_macs(db, device.room_id),

@@ -42,7 +42,9 @@ function submit() {
     </label>
     <label v-if="form.kind !== 'manual'">IP-Adresse oder Hostname <input v-model="form.ip" /></label>
     <template v-if="form.kind === 'cresnext'">
-      <label>Benutzername am Gerät <input v-model="form.username" autocomplete="off" /></label>
+      <p class="muted" style="margin: 0">Nur ausfüllen, wenn dieses Gerät andere Zugangsdaten hat als das Profil seines
+        Raums (Einstellungen → Crestron-Zugangsdaten).</p>
+      <label>Eigener Benutzername am Gerät <input v-model="form.username" autocomplete="off" placeholder="leer = Profil des Raums" /></label>
       <label>Passwort am Gerät
         <input v-model="form.password" type="password" autocomplete="new-password"
                :placeholder="device?.has_password ? 'gespeichert, leer lassen zum Beibehalten' : ''" />

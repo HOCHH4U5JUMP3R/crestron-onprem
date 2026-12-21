@@ -35,6 +35,7 @@ class LocationIn(BaseModel):
     notes: str = ""
     resource_name: str = Field(default="", max_length=256)
     resource_email: str = Field(default="", max_length=256)
+    credential_profile_id: int | None = None
 
 
 class LocationOut(BaseModel):
@@ -46,6 +47,7 @@ class LocationOut(BaseModel):
     notes: str
     resource_name: str = ""
     resource_email: str = ""
+    credential_profile_id: int | None = None
 
 
 class DeviceIn(BaseModel):

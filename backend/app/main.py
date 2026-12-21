@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import models  # noqa: F401  (Tabellen registrieren)
-from .api import agent, alerts, auth, devices, locations, overview, wallboard
+from .api import agent, alerts, auth, devices, locations, overview, settings as settings_api, wallboard
 from .auth import ensure_admin
 from .config import settings
 from .db import Base, SessionLocal, engine
@@ -23,9 +23,13 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("APP_SECRET fehlt oder ist kuerzer als 32 Zeichen.")
     Base.metadata.create_all(engine)
     from .migrate import add_missing_columns
+    from .runtime_settings import apply as apply_settings
+    from .runtime_settings import seed_default_profile
     add_missing_columns(engine)
     with SessionLocal() as db:
         ensure_admin(db)
+        seed_default_profile(db)
+        apply_settings(db)
     task = None
     if settings.collector_enabled:
         from .collector.runner import loop
@@ -39,7 +43,7 @@ app = FastAPI(title="Crestron On-Premise", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key or "unset", session_cookie="cop_session",
                    same_site="strict", https_only=settings.cookie_secure, max_age=12 * 3600)
 
-for r in (auth.router, locations.router, devices.router, agent.router, overview.router, alerts.router, wallboard.router):
+for r in (auth.router, locations.router, devices.router, agent.router, overview.router, alerts.router, wallboard.router, settings_api.router):
     app.include_router(r)
 
 

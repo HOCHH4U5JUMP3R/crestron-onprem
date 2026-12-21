@@ -435,7 +435,8 @@ def test_migration_adds_missing_columns(tmp_path):
         conn.execute(text("CREATE TABLE locations (id INTEGER PRIMARY KEY, name VARCHAR(128), kind VARCHAR(8), "
                           "parent_id INTEGER, notes TEXT)"))
         conn.execute(text("INSERT INTO locations (name, kind, notes) VALUES ('Raum', 'room', '')"))
-    assert sorted(add_missing_columns(eng)) == ["locations.resource_email", "locations.resource_name"]
+    assert sorted(add_missing_columns(eng)) == ["locations.credential_profile_id", "locations.resource_email",
+                                                 "locations.resource_name"]
     assert {"resource_name", "resource_email"} <= {c["name"] for c in inspect(eng).get_columns("locations")}
     assert add_missing_columns(eng) == []
     with eng.connect() as conn:
@@ -467,3 +468,51 @@ def test_token_of_other_pc_is_rejected_and_reenroll(logged_in, monkeypatch):
     # umbenannter PC wird an der Seriennummer wiedererkannt
     again = c.post("/api/agent/enroll", json={"hostname": "A-AS1000150-NEU", "serial": "2624OMA20173"}, headers=e).json()
     assert again["device_id"] == ccc["device_id"]
+
+
+def test_settings_override_env_and_reset(logged_in):
+    from app.config import settings
+    c = logged_in
+    s = c.get("/api/settings").json()
+    assert s["alert_delay"]["source"] == "env"
+    r = c.put("/api/settings", json={"alert_delay": 120, "work_days": [1, 2, 3], "public_url": "http://srv/"})
+    assert r.status_code == 200 and settings.alert_delay == 120 and settings.work_days == [1, 2, 3]
+    assert r.json()["public_url"]["value"] == "http://srv" and r.json()["alert_delay"]["source"] == "web"
+    bad = c.put("/api/settings", json={"work_start": 18, "work_end": 9, "timezone": "Mond/Krater"})
+    assert bad.status_code == 422 and {"work_end", "timezone"} <= set(bad.json()["detail"])
+    key = c.post("/api/settings/generate/kiosk_key").json()["kiosk_key"]["value"]
+    assert len(key) == 32 and settings.kiosk_key == key
+    c.put("/api/settings", json={"alert_delay": None, "kiosk_key": None, "work_days": None, "public_url": None})
+    assert c.get("/api/settings").json()["alert_delay"]["source"] == "env"
+
+
+def test_credential_profiles_inheritance_and_agent_config(logged_in, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "agent_enroll_key", "")
+    c = logged_in
+    std = c.post("/api/credential-profiles", json={"name": "Standard", "username": "admin", "password": "std",
+                                                   "is_default": True}).json()
+    werk = c.post("/api/credential-profiles", json={"name": "Werk 2", "username": "werk", "password": "w2"}).json()
+    assert c.post("/api/credential-profiles", json={"name": "werk 2"}).status_code == 400
+    site = c.post("/api/locations", json={"name": "Süd", "kind": "site"}).json()
+    bld = c.post("/api/locations", json={"name": "Werk 2", "kind": "building", "parent_id": site["id"],
+                                         "credential_profile_id": werk["id"]}).json()
+    room = c.post("/api/locations", json={"name": "Raum 1", "kind": "room", "parent_id": bld["id"]}).json()
+    other = c.post("/api/locations", json={"name": "Raum 2", "kind": "room", "parent_id": site["id"]}).json()
+    info = c.get(f"/api/locations/{room['id']}/credentials").json()
+    assert info["profile"]["name"] == "Werk 2" and info["source_name"] == "Werk 2"
+    assert c.get(f"/api/locations/{other['id']}/credentials").json()["profile"]["name"] == "Standard"
+
+    pc = c.post("/api/devices", json={"name": "PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    c.post("/api/devices", json={"name": "Panel", "kind": "cresnext", "room_id": room["id"], "mac": "00107faabbcc",
+                                 "username": "panel", "password": "geheim"})
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    cfg = c.get("/api/agent/config", headers={"X-Agent-Token": token}).json()
+    assert cfg["crestron_username"] == "werk" and cfg["crestron_password"] == "w2"
+    assert cfg["device_credentials"] == [{"mac": "00:10:7f:aa:bb:cc", "username": "panel", "password": "geheim"}]
+    profiles = {p["name"]: p for p in c.get("/api/credential-profiles").json()}
+    assert profiles["Werk 2"]["used_by"] == 1 and "password" not in profiles["Werk 2"]
+    # Profil loeschen: Gebaeude erbt wieder das Standardprofil
+    c.delete(f"/api/credential-profiles/{werk['id']}")
+    assert c.get("/api/agent/config", headers={"X-Agent-Token": token}).json()["crestron_username"] == "admin"
+    assert std["is_default"]

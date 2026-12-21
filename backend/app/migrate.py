@@ -11,6 +11,7 @@ COLUMNS = {
     "locations": {
         "resource_name": "VARCHAR(256) NOT NULL DEFAULT ''",
         "resource_email": "VARCHAR(256) NOT NULL DEFAULT ''",
+        "credential_profile_id": "INTEGER NULL",
     },
 }
 

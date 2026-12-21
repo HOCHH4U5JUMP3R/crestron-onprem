@@ -10,6 +10,7 @@ import UsersView from './views/UsersView.vue'
 import RoomView from './views/RoomView.vue'
 import AlertsView from './views/AlertsView.vue'
 import WallView from './views/WallView.vue'
+import SettingsView from './views/SettingsView.vue'
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -18,6 +19,7 @@ export const router = createRouter({
     { path: '/login', component: LoginView, meta: { public: true } },
     { path: '/overview', component: OverviewView },
     { path: '/alerts', component: AlertsView },
+    { path: '/settings', component: SettingsView },
     { path: '/wall', component: WallView, meta: { public: true } },
     { path: '/rooms', component: RoomsView },
     { path: '/room/:id', component: RoomView, props: true },

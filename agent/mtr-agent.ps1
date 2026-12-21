@@ -382,6 +382,11 @@ if ($crestronRan) {
   $user = if ($serverConfig) { "$($serverConfig.crestron_username)" } else { '' }
   $pass = if ($serverConfig) { "$($serverConfig.crestron_password)" } else { '' }
   $verifyTls = $serverConfig -and $serverConfig.crestron_verify_tls
+  # Geraete mit eigenen Zugangsdaten (im Webinterface auf der Geraeteseite gepflegt), nach MAC-Adresse
+  $deviceCreds = @{}
+  if ($serverConfig -and $serverConfig.device_credentials) {
+    foreach ($dc in @($serverConfig.device_credentials)) { $deviceCreds["$($dc.mac)"] = $dc }
+  }
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   if (-not $verifyTls) { [CrestronTls]::TrustAll() }
   try {
@@ -392,9 +397,11 @@ if ($crestronRan) {
                           paired = $paired }
       # Per API nur die Geraete dieses Raums abfragen, nicht die der Nachbarraeume im selben Subnetz
       $mine = $paired -or ($d.mac -and $roomMacs -contains $d.mac)
-      if ($mine -and $user) {
+      $u = $user; $pw = $pass
+      if ($d.mac -and $deviceCreds.ContainsKey($d.mac)) { $u = "$($deviceCreds[$d.mac].username)"; $pw = "$($deviceCreds[$d.mac].password)" }
+      if ($mine -and $u) {
         try {
-          $api = Get-CresNextInfo -Ip $d.ip -User $user -Pass $pass
+          $api = Get-CresNextInfo -Ip $d.ip -User $u -Pass $pw
           foreach ($k in 'model', 'serial', 'mac', 'firmware', 'hostname') { if ($api.$k) { $item[$k] = $api.$k } }
           $item.api_ok = $true
         } catch {

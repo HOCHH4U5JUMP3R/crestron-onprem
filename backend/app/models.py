@@ -62,6 +62,9 @@ class Location(Base):
     # Raeume: Anzeigename des Meetingraums in Outlook/Teams und E-Mail-Adresse der Raumressource
     resource_name: Mapped[str] = mapped_column(String(256), default="")
     resource_email: Mapped[str] = mapped_column(String(256), default="")
+    # Crestron-Zugangsdaten fuer alles darunter; leer = vom uebergeordneten Eintrag geerbt
+    credential_profile_id: Mapped[int | None] = mapped_column(
+        ForeignKey("credential_profiles.id", ondelete="SET NULL"), nullable=True)
 
     parent: Mapped[Location | None] = relationship(remote_side=[id], back_populates="children")
     children: Mapped[list[Location]] = relationship(back_populates="parent", cascade="all, delete-orphan")
@@ -142,3 +145,22 @@ class AlertEvent(Base):
     kind: Mapped[str] = mapped_column(String(16))   # raised | changed | resolved | ack
     problems: Mapped[list] = mapped_column(JSON, default=list)
     user: Mapped[str] = mapped_column(String(64), default="")
+
+
+class CredentialProfile(Base):
+    """Zugangsdaten fuer Crestron-Geraete (Touchpanel, AirMedia), zuweisbar an Standort, Gebaeude oder Raum."""
+    __tablename__ = "credential_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    username: Mapped[str] = mapped_column(String(128), default="")
+    password_enc: Mapped[str] = mapped_column(Text, default="")
+    is_default: Mapped[bool] = mapped_column(default=False)
+
+
+class Setting(Base):
+    """Einstellungen aus dem Webinterface; ueberschreiben die Werte aus der .env."""
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")

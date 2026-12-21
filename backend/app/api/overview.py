@@ -106,6 +106,8 @@ def overview(db: Session = Depends(get_db)):
             pc_uptime_seconds=pcd.get("uptime_seconds"),
             pc_disk_free_gb=pcd.get("disk_free_gb"),
             status_reason="; ".join(reasons),
+            resource_name=room.resource_name or "",
+            resource_email=room.resource_email or "",
             cells=cells,
         ))
     return result

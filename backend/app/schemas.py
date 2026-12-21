@@ -33,6 +33,8 @@ class LocationIn(BaseModel):
     kind: LocationKind
     parent_id: int | None = None
     notes: str = ""
+    resource_name: str = Field(default="", max_length=256)
+    resource_email: str = Field(default="", max_length=256)
 
 
 class LocationOut(BaseModel):
@@ -42,6 +44,8 @@ class LocationOut(BaseModel):
     kind: LocationKind
     parent_id: int | None
     notes: str
+    resource_name: str = ""
+    resource_email: str = ""
 
 
 class DeviceIn(BaseModel):
@@ -115,6 +119,8 @@ class RoomOverview(BaseModel):
     pc_uptime_seconds: int | None = None
     pc_disk_free_gb: float | None = None
     status_reason: str = ""
+    resource_name: str = ""
+    resource_email: str = ""
     # Ampeln je Bereich: pc, touchpanel, airmedia, camera, microphone, speaker, displays
     cells: dict[str, RoomCell] = {}
 
@@ -180,6 +186,9 @@ class AgentReport(BaseModel):
     call_events: list[AgentCallEvent] = []
     # Hardware-Pruefung der Teams-Rooms-App, z. B. {"Camera": "Healthy", "Conference Speaker": "Unhealthy"}
     mtr_hardware: dict[str, str] | None = None
+    # Ressourcenkonto der Teams-Rooms-App (aus dem Ereignisprotokoll): E-Mail und Anzeigename
+    mtr_account: str = ""
+    mtr_display_name: str = ""
     mtr_hardware_at: str | None = None
     pending_reboot: bool | None = None
     disk_free_gb: float | None = None

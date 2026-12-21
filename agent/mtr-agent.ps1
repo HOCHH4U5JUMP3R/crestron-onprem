@@ -128,8 +128,18 @@ if (-not $DryRun -and $callEvents.Count) {
 # Speaker status : Unhealthy." Das ist genauer als jede eigene Geraetesuche.
 $mtrHardware = $null
 $mtrHardwareAt = $null
+$mtrAccount = ''
+$mtrDisplayName = ''
 try {
-  $hw = Get-WinEvent -LogName 'Skype Room System' -MaxEvents 300 -ErrorAction Stop |
+  $mtrEvents = @(Get-WinEvent -LogName 'Skype Room System' -MaxEvents 300 -ErrorAction Stop)
+  # Heartbeat enthaelt das Ressourcenkonto des Raums ("Alias") und seinen Anzeigenamen
+  $hb = $mtrEvents | Where-Object { $_.Message -match '"OperationName"\s*:\s*"Heartbeat"' } | Select-Object -First 1
+  if ($hb) {
+    $hbData = $hb.Message | ConvertFrom-Json
+    $mtrAccount = "$($hbData.Alias)".Trim()
+    $mtrDisplayName = "$($hbData.DisplayName)".Trim()
+  }
+  $hw = $mtrEvents |
     Where-Object { $_.Message -match '"OperationName"\s*:\s*"HardwareCheck"' } | Select-Object -First 1
   if ($hw) {
     $desc = ($hw.Message | ConvertFrom-Json).Description
@@ -443,6 +453,8 @@ $report = [ordered]@{
   call_events     = @($callEvents)
   mtr_hardware    = $mtrHardware
   mtr_hardware_at = $mtrHardwareAt
+  mtr_account     = $mtrAccount
+  mtr_display_name = $mtrDisplayName
   pending_reboot  = $pendingReboot
   disk_free_gb    = if ($disk) { [math]::Round($disk.FreeSpace / 1GB, 1) } else { $null }
   peripherals     = @($peripherals)

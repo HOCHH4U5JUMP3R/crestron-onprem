@@ -59,6 +59,9 @@ class Location(Base):
     kind: Mapped[LocationKind] = mapped_column(Enum(LocationKind, native_enum=False))
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id", ondelete="CASCADE"), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="")
+    # Raeume: Anzeigename des Meetingraums in Outlook/Teams und E-Mail-Adresse der Raumressource
+    resource_name: Mapped[str] = mapped_column(String(256), default="")
+    resource_email: Mapped[str] = mapped_column(String(256), default="")
 
     parent: Mapped[Location | None] = relationship(remote_side=[id], back_populates="children")
     children: Mapped[list[Location]] = relationship(back_populates="parent", cascade="all, delete-orphan")

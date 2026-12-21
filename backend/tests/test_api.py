@@ -405,3 +405,38 @@ def test_wallboard_work_end_24(logged_in, monkeypatch):
     monkeypatch.setattr(settings, "work_start", 0)
     monkeypatch.setattr(settings, "work_end", 24)
     assert logged_in.get("/api/wallboard").status_code == 200
+
+
+def test_room_resource_fields_and_agent_autofill(logged_in):
+    c = logged_in
+    room = _room(c)
+    assert room["resource_name"] == "" and room["resource_email"] == ""
+    pc = c.post("/api/devices", json={"name": "MTR-PC", "kind": "mtr_pc", "room_id": room["id"]}).json()
+    token = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+    h = {"X-Agent-Token": token}
+    c.post("/api/agent/report", headers=h, json={"mtr_account": "MR-Test@firma.de", "mtr_display_name": "MR Test"})
+    r = next(x for x in c.get("/api/locations").json() if x["id"] == room["id"])
+    assert r["resource_email"] == "MR-Test@firma.de" and r["resource_name"] == "MR Test"
+    # von Hand gepflegte Werte ueberschreibt der Agent nicht
+    upd = {k: r[k] for k in ("name", "kind", "parent_id", "notes")} | {"resource_name": "Besprechung 1.12",
+                                                                         "resource_email": "mr-1.12@firma.de"}
+    assert c.put(f"/api/locations/{room['id']}", json=upd).status_code == 200
+    c.post("/api/agent/report", headers=h, json={"mtr_account": "MR-Test@firma.de", "mtr_display_name": "MR Test"})
+    o = next(x for x in c.get("/api/overview").json() if x["id"] == room["id"])
+    assert o["resource_name"] == "Besprechung 1.12" and o["resource_email"] == "mr-1.12@firma.de"
+
+
+def test_migration_adds_missing_columns(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.migrate import add_missing_columns
+    eng = create_engine(f"sqlite:///{tmp_path / 'alt.db'}")
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE locations (id INTEGER PRIMARY KEY, name VARCHAR(128), kind VARCHAR(8), "
+                          "parent_id INTEGER, notes TEXT)"))
+        conn.execute(text("INSERT INTO locations (name, kind, notes) VALUES ('Raum', 'room', '')"))
+    assert sorted(add_missing_columns(eng)) == ["locations.resource_email", "locations.resource_name"]
+    assert {"resource_name", "resource_email"} <= {c["name"] for c in inspect(eng).get_columns("locations")}
+    assert add_missing_columns(eng) == []
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT resource_name FROM locations")).scalar() == ""

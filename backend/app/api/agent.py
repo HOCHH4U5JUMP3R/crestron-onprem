@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import Device, DeviceKind, DeviceStatus
+from ..models import Device, DeviceKind, DeviceStatus, Location
 from ..schemas import AgentEnroll, AgentReport
 from ..security import hash_token, new_agent_token
 from ..services import apply_agent_crestron, normalize_mac, room_crestron_macs, set_status, set_usage, update_inventory
@@ -89,6 +89,8 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
         "agent_errors": body.errors,
         "call_state": body.call_state,
         "mtr_hardware": body.mtr_hardware,
+        "mtr_account": body.mtr_account,
+        "mtr_display_name": body.mtr_display_name,
         "mtr_hardware_at": body.mtr_hardware_at,
     })
     device.details = details
@@ -100,6 +102,14 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
             set_usage(db, device, "in_meeting", False, ev.ts)
     if body.in_meeting is not None:
         set_usage(db, device, "in_meeting", body.in_meeting)
+    # Ressourcenkonto der App beim Raum eintragen, solange dort noch nichts von Hand gepflegt ist
+    if device.room_id and (body.mtr_account or body.mtr_display_name):
+        room = db.get(Location, device.room_id)
+        if room is not None:
+            if body.mtr_account and not room.resource_email:
+                room.resource_email = body.mtr_account[:256]
+            if body.mtr_display_name and not room.resource_name:
+                room.resource_name = body.mtr_display_name[:256]
     if body.crestron_discovery_ran:
         apply_agent_crestron(db, device, body.crestron_devices)
 

@@ -58,6 +58,10 @@ onUnmounted(() => window.clearInterval(timer))
       <span class="dot" :class="room.status" />{{ room.name }}
       <span v-if="room.in_meeting" class="tag" style="vertical-align: middle">Meeting läuft</span>
     </h1>
+    <p v-if="room.resource_name || room.resource_email" style="margin: 0 0 4px">
+      {{ room.resource_name }}<template v-if="room.resource_name && room.resource_email"> · </template>
+      <a v-if="room.resource_email" :href="`mailto:${room.resource_email}`">{{ room.resource_email }}</a>
+    </p>
     <p class="muted">{{ room.path || '–' }} · {{ statusLabels[room.status] }}
       <span v-if="room.pc_uptime_seconds != null"> · PC läuft seit {{ formatUptime(room.pc_uptime_seconds) }}</span>
       <span v-if="room.pc_disk_free_gb != null"> · {{ room.pc_disk_free_gb.toLocaleString('de-DE', { maximumFractionDigits: 1 }) }} GB frei</span>

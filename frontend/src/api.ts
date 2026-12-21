@@ -2,7 +2,10 @@ export type Status = 'online' | 'warning' | 'offline' | 'unknown'
 export type LocationKind = 'site' | 'building' | 'floor' | 'room'
 export type DeviceKind = 'cresnext' | 'samsung_mdc' | 'mtr_pc' | 'ping' | 'manual'
 
-export interface Location { id: number; name: string; kind: LocationKind; parent_id: number | null; notes: string }
+export interface Location {
+  id: number; name: string; kind: LocationKind; parent_id: number | null; notes: string
+  resource_name: string; resource_email: string
+}
 export interface Device {
   id: number; name: string; kind: DeviceKind; ip: string; room_id: number | null
   model: string; serial: string; mac: string; firmware: string; hostname: string; notes: string
@@ -15,6 +18,7 @@ export interface RoomOverview {
   id: number; name: string; path: string; status: Status; device_count: number; offline_count: number; in_meeting: boolean
   pc_uptime_seconds: number | null; pc_disk_free_gb: number | null
   status_reason: string
+  resource_name: string; resource_email: string
   cells: Record<string, RoomCell>
 }
 export type CellState = Status | 'none'
@@ -103,7 +107,7 @@ export interface AlertsResponse { open: OpenAlert[]; history: AlertHistory[]; te
 
 export interface WallRoom {
   id: number; name: string; path: string; status: Status; in_meeting: boolean
-  alarm: 'open' | 'acked' | null; problems: string[]
+  alarm: 'open' | 'acked' | null; problems: string[]; resource_name: string
 }
 export interface WallDay { day: string; date: string; meetings: number; meeting_hours: number; alarms: number; future: boolean }
 export interface Wallboard {

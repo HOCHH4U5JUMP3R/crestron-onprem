@@ -17,6 +17,9 @@ const LocationNode: Component = defineComponent({
       return h('div', [
         h('span', { class: 'muted' }, labels[n.kind] + ': '),
         h('strong', n.name), ' ',
+        n.kind === 'room' && (n.resource_name || n.resource_email)
+          ? h('span', { class: 'muted', title: n.resource_email }, `(${n.resource_name || n.resource_email}) `)
+          : null,
         n.kind !== 'room' ? h('button', { class: 'link', onClick: () => emit('add', n) }, '+ darunter') : null, ' ',
         h('button', { class: 'link', onClick: () => emit('edit', n) }, 'bearbeiten'), ' ',
         h('button', { class: 'link', style: 'color: var(--bad)', onClick: () => emit('remove', n) }, 'löschen'),

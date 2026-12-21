@@ -5,8 +5,10 @@ import LocationNode from '../components/LocationNode'
 
 const all = ref<Location[]>([])
 const error = ref('')
-const form = ref<{ id: number | null; name: string; kind: LocationKind; parent_id: number | null; notes: string }>(
-  { id: null, name: '', kind: 'site', parent_id: null, notes: '' })
+const empty = { resource_name: '', resource_email: '' }
+const form = ref<{ id: number | null; name: string; kind: LocationKind; parent_id: number | null; notes: string
+  resource_name: string; resource_email: string }>(
+  { id: null, name: '', kind: 'site', parent_id: null, notes: '', ...empty })
 
 const allowedParents: Record<LocationKind, (LocationKind | null)[]> = {
   site: [null], building: ['site'], floor: ['building'], room: ['floor', 'building', 'site'],
@@ -28,16 +30,18 @@ function edit(l: Location) {
 
 function addBelow(l: Location) {
   const next: Record<LocationKind, LocationKind> = { site: 'building', building: 'floor', floor: 'room', room: 'room' }
-  form.value = { id: null, name: '', kind: next[l.kind], parent_id: l.id, notes: '' }
+  form.value = { id: null, name: '', kind: next[l.kind], parent_id: l.id, notes: '', ...empty }
 }
 
 function reset() {
-  form.value = { id: null, name: '', kind: 'site', parent_id: null, notes: '' }
+  form.value = { id: null, name: '', kind: 'site', parent_id: null, notes: '', ...empty }
 }
 
 async function save() {
   error.value = ''
-  const body = { name: form.value.name, kind: form.value.kind, parent_id: form.value.parent_id, notes: form.value.notes }
+  const isRoom = form.value.kind === 'room'
+  const body = { name: form.value.name, kind: form.value.kind, parent_id: form.value.parent_id, notes: form.value.notes,
+    resource_name: isRoom ? form.value.resource_name.trim() : '', resource_email: isRoom ? form.value.resource_email.trim() : '' }
   try {
     if (form.value.id) await api(`/api/locations/${form.value.id}`, { method: 'PUT', body })
     else await api('/api/locations', { method: 'POST', body })
@@ -84,6 +88,13 @@ onMounted(load)
           </select>
         </label>
         <label>Name <input v-model="form.name" required /></label>
+        <template v-if="form.kind === 'room'">
+          <label>Meetingraum (Name in Outlook/Teams)
+            <input v-model="form.resource_name" placeholder="z. B. MR Gebäude A 1.12" maxlength="256" /></label>
+          <label>Outlook-Ressource (E-Mail-Adresse)
+            <input v-model="form.resource_email" type="email" placeholder="z. B. mr-a-1.12@firma.de" maxlength="256" /></label>
+          <p class="muted" style="margin: 0">Leer lassen: Der Agent trägt das Ressourcenkonto der Teams-Rooms-App selbst ein.</p>
+        </template>
         <label>Notizen <textarea v-model="form.notes" rows="2" /></label>
         <p v-if="error" class="error">{{ error }}</p>
         <div class="toolbar">

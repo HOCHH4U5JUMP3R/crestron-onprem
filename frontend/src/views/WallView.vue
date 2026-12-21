@@ -117,7 +117,7 @@ onUnmounted(() => timers.forEach((t) => window.clearInterval(t)))
           <div class="wb-group-name">{{ g.path }}</div>
           <div class="wb-tiles" :class="{ dense }">
             <div v-for="r in g.rooms" :key="r.id" class="tile" :class="[r.status, { meet: r.in_meeting, 'has-alarm': r.alarm === 'open' }]"
-              :title="r.problems.join('\n')">
+              :title="[r.resource_name, ...r.problems].filter(Boolean).join('\n')">
               <span class="tile-name">{{ r.name }}</span>
               <span class="tile-state">{{ r.in_meeting ? 'Meeting' : r.alarm ? 'Störung' : r.status === 'online' ? 'frei' : r.status === 'warning' ? 'Warnung' : r.status === 'offline' ? 'offline' : '–' }}</span>
             </div>

@@ -138,7 +138,10 @@ Beide Container (`app` und `db`) müssen den Status `running` bzw. `healthy` hab
 1. Im Browser `http://<server>` öffnen. `<server>` ist der DNS-Name oder die Adresse des Windows-PCs.
 2. Mit `ADMIN_USERNAME` und `ADMIN_PASSWORD` anmelden.
 3. Unter **Benutzer** das Konto für die zweite Person anlegen.
-4. Unter **Räume** die Standorte, Gebäude und Räume anlegen.
+4. Unter **Räume** die Standorte, Gebäude und Räume anlegen. Bei Räumen gibt es zusätzlich die Felder
+   **Meetingraum** (Name in Outlook/Teams) und **Outlook-Ressource** (E-Mail-Adresse des Raumpostfachs).
+   Bleiben sie leer, trägt der Agent das Ressourcenkonto der Teams-Rooms-App selbst ein, sobald der PC dem Raum
+   zugeordnet ist. Von Hand eingetragene Werte überschreibt er nicht.
 
 ### Schritt 6: VM-Autostart einrichten
 
@@ -352,6 +355,7 @@ Mikrofon und Lautsprecher prüft das System ohnehin über die Hardware-Prüfung 
 | --- | --- |
 | PC: Hostname, Seriennummer, MAC, IP, Windows-Version, Laufzeit, freier Speicher, ausstehender Neustart | Windows |
 | Teams-Rooms-App läuft, App-Version | Prozessliste |
+| Ressourcenkonto des Raums (E-Mail, Anzeigename) | Ereignisprotokoll „Skype Room System“ (Heartbeat) |
 | Meeting läuft (Beginn und Ende) | Protokoll der Teams-Rooms-App (`TeamsCallState`) |
 | Kamera, Mikrofon, Lautsprecher | Hardware-Prüfung der Teams-Rooms-App im Ereignisprotokoll „Skype Room System“ |
 | Displays: Hersteller, Modell, Seriennummer | Windows über HDMI (EDID) |

@@ -22,6 +22,8 @@ async def lifespan(app: FastAPI):
     if not settings.secret_key or len(settings.secret_key) < 32:
         raise RuntimeError("APP_SECRET fehlt oder ist kuerzer als 32 Zeichen.")
     Base.metadata.create_all(engine)
+    from .migrate import add_missing_columns
+    add_missing_columns(engine)
     with SessionLocal() as db:
         ensure_admin(db)
     task = None

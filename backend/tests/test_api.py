@@ -440,3 +440,30 @@ def test_migration_adds_missing_columns(tmp_path):
     assert add_missing_columns(eng) == []
     with eng.connect() as conn:
         assert conn.execute(text("SELECT resource_name FROM locations")).scalar() == ""
+
+
+def test_token_of_other_pc_is_rejected_and_reenroll(logged_in, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "agent_enroll_key", "gemeinsam")
+    c = logged_in
+    e = {"X-Enroll-Key": "gemeinsam"}
+    ccc = c.post("/api/agent/enroll", json={"hostname": "A-AS1000150", "serial": "2624OMA20173"}, headers=e).json()
+    h = {"X-Agent-Token": ccc["token"]}
+    assert c.post("/api/agent/report", headers=h, json={"hostname": "A-AS1000150", "mtr_app_running": True}).status_code == 200
+    # zweiter PC mit kopiertem Schluessel: abgelehnt, Eintrag des CCC bleibt unveraendert
+    r = c.post("/api/agent/report", headers=h, json={"hostname": "A-UC-ENGINE-7", "mtr_app_running": True})
+    assert r.status_code == 409
+    d = c.get(f"/api/devices/{ccc['device_id']}").json()
+    assert d["hostname"] == "A-AS1000150"
+    # der CCC meldet weiter, mit Hinweis auf den Konflikt
+    c.post("/api/agent/report", headers=h, json={"hostname": "A-AS1000150", "mtr_app_running": True})
+    d = c.get(f"/api/devices/{ccc['device_id']}").json()
+    assert d["status"] == "warning" and "A-UC-ENGINE-7" in d["status_reason"]
+    # der zweite PC meldet sich neu an und bekommt einen eigenen Eintrag
+    uc = c.post("/api/agent/enroll", json={"hostname": "A-UC-ENGINE-7", "serial": "UC123"}, headers=e).json()
+    assert uc["device_id"] != ccc["device_id"]
+    # Kurzname und FQDN gelten als derselbe PC
+    assert c.post("/api/agent/report", headers=h, json={"hostname": "a-as1000150.firma.local"}).status_code == 200
+    # umbenannter PC wird an der Seriennummer wiedererkannt
+    again = c.post("/api/agent/enroll", json={"hostname": "A-AS1000150-NEU", "serial": "2624OMA20173"}, headers=e).json()
+    assert again["device_id"] == ccc["device_id"]

@@ -1,5 +1,6 @@
 """Empfang der Meldungen des PowerShell-Agents auf den Teams-Rooms-PCs."""
 import hmac
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import Device, DeviceKind, DeviceStatus, Location
+from ..models import Device, DeviceKind, DeviceStatus, Location, utcnow
 from ..schemas import AgentEnroll, AgentReport
 from ..security import hash_token, new_agent_token
 from ..services import apply_agent_crestron, normalize_mac, room_crestron_macs, set_status, set_usage, update_inventory
@@ -24,6 +25,10 @@ def _agent_device(token: str, db: Session) -> Device:
     return device
 
 
+def _short(host: str) -> str:
+    return (host or "").strip().split(".")[0].lower()
+
+
 @router.post("/enroll")
 def enroll(body: AgentEnroll, x_enroll_key: str = Header(default=""), db: Session = Depends(get_db)):
     """Selbstanmeldung eines Agents mit dem gemeinsamen Registrierungsschluessel.
@@ -35,9 +40,10 @@ def enroll(body: AgentEnroll, x_enroll_key: str = Header(default=""), db: Sessio
         raise HTTPException(401, "Registrierung nicht erlaubt")
     host = body.hostname.strip()
     pcs = list(db.scalars(select(Device).where(Device.kind == DeviceKind.mtr_pc)))
-    device = next((d for d in pcs if (d.hostname or "").lower() == host.lower()), None) \
-        or next((d for d in pcs if d.name.lower() == host.lower()), None) \
-        or next((d for d in pcs if body.serial and d.serial == body.serial.strip()), None)
+    # Wiedererkennen: Hostname, sonst Seriennummer (PC umbenannt), sonst Geraetename
+    device = next((d for d in pcs if _short(d.hostname) and _short(d.hostname) == _short(host)), None) \
+        or next((d for d in pcs if body.serial.strip() and d.serial == body.serial.strip()), None) \
+        or next((d for d in pcs if d.name.lower() == host.lower()), None)
     if device is None:
         device = Device(name=host, kind=DeviceKind.mtr_pc, hostname=host, details={})
         db.add(device)
@@ -63,9 +69,27 @@ def config(x_agent_token: str = Header(default=""), db: Session = Depends(get_db
     }
 
 
+def _check_same_pc(db: Session, device: Device, hostname: str) -> None:
+    """Ein Agent-Schluessel gehoert genau einem PC.
+
+    Meldet sich ein anderer Hostname mit dem Schluessel (z. B. kopierte agent-config.json oder
+    vertauschter -Token), wird die Meldung abgelehnt, statt die Daten zweier PCs zu vermischen.
+    Der Agent meldet sich dann mit dem Registrierungsschluessel neu an und bekommt einen eigenen Eintrag.
+    """
+    if not hostname or not device.hostname or _short(hostname) == _short(device.hostname):
+        return
+    details = dict(device.details or {})
+    details["token_conflict"] = {"hostname": hostname[:128], "at": utcnow().isoformat()}
+    device.details = details
+    db.commit()
+    raise HTTPException(409, f"Agent-Schluessel gehoert zu {device.hostname}, nicht zu {hostname}. "
+                             "Agent mit -EnrollKey neu installieren.")
+
+
 @router.post("/report")
 def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Session = Depends(get_db)):
     device = _agent_device(x_agent_token, db)
+    _check_same_pc(db, device, body.hostname)
 
     model = " ".join(p for p in (body.manufacturer, body.model) if p).strip()
     update_inventory(db, device, {"hostname": body.hostname, "serial": body.serial, "model": model,
@@ -114,6 +138,14 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
         apply_agent_crestron(db, device, body.crestron_devices)
 
     problems = []
+    conflict = (device.details or {}).get("token_conflict")
+    if conflict:
+        try:
+            recent = utcnow() - datetime.fromisoformat(conflict["at"]) < timedelta(seconds=settings.agent_timeout * 2)
+        except (KeyError, ValueError):
+            recent = False
+        if recent:
+            problems.append(f"Agent-Schluessel wird auch von {conflict.get('hostname')} benutzt")
     if body.mtr_app_running is False:
         problems.append("Teams-Rooms-App läuft nicht")
     bad = [p.name for p in body.peripherals if p.status and p.status.upper() not in ("OK", "UNKNOWN")]

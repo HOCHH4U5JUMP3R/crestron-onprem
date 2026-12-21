@@ -39,24 +39,21 @@ function Save-Config {
 # --- Selbstanmeldung mit dem gemeinsamen Registrierungsschluessel ---
 # Hat der Agent noch keinen eigenen Schluessel, meldet er sich mit EnrollKey an. Der Server legt den PC
 # anhand des Hostnamens an (oder findet ihn wieder) und gibt einen eigenen Schluessel zurueck.
-if (-not $config.Token -and $config.EnrollKey) {
-  $enrollBody = @{ hostname = $env:COMPUTERNAME } | ConvertTo-Json
-  $enrolled = Invoke-RestMethod -Method Post -Uri "$($config.ServerUrl.TrimEnd('/'))/api/agent/enroll" `
-    -Body ([Text.Encoding]::UTF8.GetBytes($enrollBody)) -ContentType 'application/json; charset=utf-8' `
-    -Headers @{ 'X-Enroll-Key' = $config.EnrollKey } -TimeoutSec 20
-  $config | Add-Member -NotePropertyName Token -NotePropertyValue $enrolled.token -Force
-  if (-not $DryRun) { Save-Config }
+function Get-PcSerial {
+  # Seriennummer vom Crestron-Typenschild (Registry), sonst die des PC-Herstellers (BIOS)
+  foreach ($key in 'HKLM:\SOFTWARE\Crestron Electronics Inc.\ImageSettings',
+                   'HKLM:\SOFTWARE\WOW6432Node\Crestron Electronics Inc.\ImageSettings',
+                   'HKLM:\SOFTWARE\Crestron Electronics\ImageSettings') {
+    try {
+      $v = "$((Get-ItemProperty -Path $key -Name SerialNumber -ErrorAction Stop).SerialNumber)".Trim()
+      if ($v) { return $v }
+    } catch { }
+  }
+  try { return "$((Get-CimInstance Win32_BIOS -ErrorAction Stop).SerialNumber)".Trim() } catch { return '' }
 }
 
-function Save-Config {
-  $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -Path $ConfigPath
-}
-
-# --- Selbstanmeldung mit dem gemeinsamen Registrierungsschluessel ---
-# Hat der Agent noch keinen eigenen Schluessel, meldet er sich mit EnrollKey an. Der Server legt den PC
-# anhand des Hostnamens an (oder findet ihn wieder) und gibt einen eigenen Schluessel zurueck.
 if (-not $config.Token -and $config.EnrollKey) {
-  $enrollBody = @{ hostname = $env:COMPUTERNAME } | ConvertTo-Json
+  $enrollBody = @{ hostname = $env:COMPUTERNAME; serial = (Get-PcSerial) } | ConvertTo-Json
   $enrolled = Invoke-RestMethod -Method Post -Uri "$($config.ServerUrl.TrimEnd('/'))/api/agent/enroll" `
     -Body ([Text.Encoding]::UTF8.GetBytes($enrollBody)) -ContentType 'application/json; charset=utf-8' `
     -Headers @{ 'X-Enroll-Key' = $config.EnrollKey } -TimeoutSec 20
@@ -426,16 +423,7 @@ try {
 }
 
 # Seriennummer vom Crestron-Typenschild steht in der Registry; im BIOS steht die des PC-Herstellers
-$serial = ''
-foreach ($key in 'HKLM:\SOFTWARE\Crestron Electronics Inc.\ImageSettings',
-                 'HKLM:\SOFTWARE\WOW6432Node\Crestron Electronics Inc.\ImageSettings',
-                 'HKLM:\SOFTWARE\Crestron Electronics\ImageSettings') {
-  try {
-    $serial = "$((Get-ItemProperty -Path $key -Name SerialNumber -ErrorAction Stop).SerialNumber)".Trim()
-  } catch { }
-  if ($serial) { break }
-}
-if (-not $serial -and $bios) { $serial = "$($bios.SerialNumber)".Trim() }
+$serial = Get-PcSerial
 
 $report = [ordered]@{
   hostname        = $env:COMPUTERNAME
@@ -481,9 +469,14 @@ try {
   Invoke-RestMethod -Method Post -Uri "$serverBase/api/agent/report" -Body ([Text.Encoding]::UTF8.GetBytes($json)) `
     -ContentType 'application/json; charset=utf-8' -Headers $agentHeaders -TimeoutSec 20 | Out-Null
 } catch {
-  # Schluessel ungueltig (z. B. PC im Webinterface geloescht): beim naechsten Lauf neu anmelden
+  # 401: Schluessel ungueltig (z. B. PC im Webinterface geloescht)
+  # 409: Schluessel gehoert zu einem anderen PC (z. B. agent-config.json kopiert oder -Token vertauscht)
+  # In beiden Faellen beim naechsten Lauf mit dem Registrierungsschluessel neu anmelden.
   $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
-  if ($code -eq 401 -and $config.EnrollKey) {
+  if ($code -eq 409 -and -not $config.EnrollKey) {
+    throw "Der Agent-Schluessel gehoert zu einem anderen PC. Agent mit -EnrollKey neu installieren."
+  }
+  if (($code -in @(401, 409)) -and $config.EnrollKey) {
     $config | Add-Member -NotePropertyName Token -NotePropertyValue '' -Force
     Save-Config
   }

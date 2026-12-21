@@ -213,7 +213,9 @@ Das Skript
 - richtet die geplante Aufgabe **CrestronOnPrem-Agent** ein, die den Agent jede Minute als SYSTEM startet.
 
 Beim ersten Lauf meldet sich der Agent mit dem Registrierungsschlüssel beim Server an. Der Server legt den PC mit
-seinem Hostnamen an und gibt ihm einen eigenen Schlüssel. Erneutes Ausführen des Skripts aktualisiert Agent,
+seinem Hostnamen an und gibt ihm einen eigenen Schlüssel. Dieser Schlüssel gehört nur zu diesem PC: Meldet sich
+ein anderer Rechner damit, lehnt der Server das ab. Deshalb immer mit `-EnrollKey` installieren und nie die
+`agent-config.json` eines anderen PCs kopieren. Erneutes Ausführen des Skripts aktualisiert Agent,
 Konfiguration und Aufgabe; der PC wird dabei am Hostnamen wiedererkannt.
 
 ### Schritt 2: Installation prüfen
@@ -457,6 +459,7 @@ cat backup.log                   # Datensicherung
 | VM bekommt bei Netzwerkbrücke keine Adresse | Der Switch-Port nutzt Network Access Control und kennt die MAC der VM nicht. VM auf NAT stellen (siehe Schritt 2). |
 | „permission denied … docker.sock“ | Benutzer ist nicht in der Gruppe `docker`: `sudo usermod -aG docker $USER`, neu anmelden. |
 | Touchpanel: „API-Abfrage fehlgeschlagen: Anmeldung fehlgeschlagen“ | `CRESTRON_USERNAME`/`CRESTRON_PASSWORD` in der `.env` prüfen, danach `docker compose up -d`. Auf `$` im Passwort achten. Anmeldung an der Weboberfläche des Panels mit denselben Daten testen. |
+| „Agent-Schlüssel gehört zu … nicht zu …“ (409) bzw. Warnung „Agent-Schlüssel wird auch von … benutzt“ | Ein PC wurde mit dem Schlüssel eines anderen PCs installiert (`-Token` statt `-EnrollKey` oder kopierte `agent-config.json`). Der Server lehnt seine Meldungen ab. Den betroffenen PC mit `-EnrollKey` neu installieren; er bekommt dann einen eigenen Eintrag. |
 | Neuer PC erscheint nicht | Testlauf mit `-DryRun` am PC; `errors` ansehen. `AGENT_ENROLL_KEY` am Server gesetzt und identisch? |
 | Teams-Rooms-App „läuft nicht“, während ein Admin angemeldet ist | Normal: Bei Admin-Anmeldung ist die App beendet. |
 | Meeting wird nicht erkannt | `tools/meeting-debug.ps1 -Install` am PC starten, Meeting durchführen und `C:\ProgramData\CrestronOnPrem\meeting-debug.log` auswerten. Die letzte Meldung des Agents steht in `last-report.json`. |

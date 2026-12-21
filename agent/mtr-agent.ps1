@@ -330,28 +330,62 @@ function Get-FirstValue($Object, [string[]]$Names) {
   ''
 }
 
+# Fuehrt eine Anfrage aus und liefert auch bei 3xx/4xx die Antwort (Status, Header) statt nur eines Fehlers.
+function Invoke-CresNextRequest([string]$Uri, $Session, [hashtable]$Headers, [string]$Method = 'Get', $Body = $null, [switch]$NoRedirect) {
+  $p = @{ Uri = $Uri; WebSession = $Session; Headers = $Headers; Method = $Method; UseBasicParsing = $true; TimeoutSec = 8; ErrorAction = 'Stop' }
+  if ($Body) { $p.Body = $Body }
+  if ($NoRedirect) { $p.MaximumRedirection = 0 }
+  try {
+    $r = Invoke-WebRequest @p
+    return [pscustomobject]@{ Status = [int]$r.StatusCode; Headers = $r.Headers; Content = $r.Content }
+  } catch {
+    $resp = $_.Exception.Response
+    if (-not $resp) { throw }
+    $hdr = @{}
+    foreach ($k in $resp.Headers.AllKeys) { $hdr[$k] = $resp.Headers[$k] }
+    # Cookies aus Fehler-/Weiterleitungsantworten in die Sitzung uebernehmen
+    if ($resp.Cookies) { foreach ($c in $resp.Cookies) { $Session.Cookies.Add($c) } }
+    $sc = $resp.Headers['Set-Cookie']
+    if ($sc) { try { $Session.Cookies.SetCookies([Uri]$Uri, ($sc -replace '(?i),\s*(?=[^;,=\s]+=)', ',')) } catch { } }
+    return [pscustomobject]@{ Status = [int]$resp.StatusCode; Headers = $hdr; Content = '' }
+  }
+}
+
+function Get-XsrfToken($Response) {
+  if (-not $Response -or -not $Response.Headers) { return '' }
+  foreach ($k in @($Response.Headers.Keys)) {
+    if ("$k" -ieq 'CREST-XSRF-TOKEN') { return "$($Response.Headers[$k])" }
+  }
+  ''
+}
+
 function Get-CresNextInfo([string]$Ip, [string]$User, [string]$Pass) {
   $base = "https://$Ip"
   $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
   $h = @{ Origin = $base; Referer = "$base/userlogin.html" }
-  Invoke-WebRequest -Uri "$base/userlogin.html" -WebSession $session -Headers $h -UseBasicParsing -TimeoutSec 8 | Out-Null
-  # Nach dem Login leitet das Geraet weiter; das Token steht in der Antwort davor
-  $r = Invoke-WebRequest -Uri "$base/userlogin.html" -Method Post -Body @{ login = $User; passwd = $Pass } `
-    -WebSession $session -Headers $h -UseBasicParsing -TimeoutSec 8 -MaximumRedirection 0 -ErrorAction SilentlyContinue
+  $r0 = Invoke-CresNextRequest "$base/userlogin.html" $session $h
+  if ($r0.Status -ge 400) { throw "Anmeldeseite: HTTP $($r0.Status)" }
+  $r = Invoke-CresNextRequest "$base/userlogin.html" $session $h 'Post' @{ login = $User; passwd = $Pass } -NoRedirect
   $cookies = @($session.Cookies.GetCookies($base) | ForEach-Object { $_.Name })
   if (-not ($cookies -contains 'userstr' -or $cookies -contains 'AuthByPasswd')) {
-    throw 'Anmeldung fehlgeschlagen (Benutzer oder Passwort falsch?)'
+    if ($r.Status -eq 403) { throw 'Anmeldung: HTTP 403 (Konto gesperrt nach Fehlversuchen oder kein Administrator?)' }
+    throw "Anmeldung fehlgeschlagen (HTTP $($r.Status), Benutzer oder Passwort falsch?)"
   }
-  if ($r -and $r.Headers['CREST-XSRF-TOKEN']) { $h['X-CREST-XSRF-TOKEN'] = $r.Headers['CREST-XSRF-TOKEN'] }
+  # Das Token steht je nach Firmware in der Login-Antwort oder erst in der naechsten Seite
+  $token = Get-XsrfToken $r
+  if (-not $token) { $token = Get-XsrfToken (Invoke-CresNextRequest "$base/" $session $h) }
+  if ($token) { $h['X-CREST-XSRF-TOKEN'] = $token }
   try {
-    $json = (Invoke-WebRequest -Uri "$base/Device/DeviceInfo" -WebSession $session -Headers $h `
-      -UseBasicParsing -TimeoutSec 8).Content | ConvertFrom-Json
-    $info = $json.Device.DeviceInfo
+    $d = Invoke-CresNextRequest "$base/Device/DeviceInfo" $session $h
+    if ($d.Status -ge 400) {
+      $hint = if ($d.Status -eq 403) { if ($token) { ' (Konto ohne Administratorrechte?)' } else { ' (kein XSRF-Token erhalten)' } } else { '' }
+      throw "Geraeteinfo: HTTP $($d.Status)$hint"
+    }
+    $info = ($d.Content | ConvertFrom-Json).Device.DeviceInfo
     $hostname = ''
     try {
-      $eth = (Invoke-WebRequest -Uri "$base/Device/Ethernet/HostName" -WebSession $session -Headers $h `
-        -UseBasicParsing -TimeoutSec 8).Content | ConvertFrom-Json
-      $hostname = "$($eth.Device.Ethernet.HostName)"
+      $eth = Invoke-CresNextRequest "$base/Device/Ethernet/HostName" $session $h
+      if ($eth.Status -lt 400) { $hostname = "$((($eth.Content | ConvertFrom-Json).Device.Ethernet.HostName))" }
     } catch { }
     [pscustomobject]@{
       model    = Get-FirstValue $info 'Model', 'ModelName', 'Name'
@@ -361,7 +395,7 @@ function Get-CresNextInfo([string]$Ip, [string]$User, [string]$Pass) {
       hostname = $hostname
     }
   } finally {
-    try { Invoke-WebRequest -Uri "$base/logout" -WebSession $session -UseBasicParsing -TimeoutSec 5 | Out-Null } catch { }
+    try { Invoke-CresNextRequest "$base/logout" $session $h | Out-Null } catch { }
   }
 }
 

@@ -110,6 +110,7 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
         device.ip = body.ip[:64]
 
     details = dict(device.details or {})
+    old_account, old_display = details.get("mtr_account") or "", details.get("mtr_display_name") or ""
     details.update({
         "uptime_seconds": body.uptime_seconds,
         "mtr_app_running": body.mtr_app_running,
@@ -138,13 +139,14 @@ def report(body: AgentReport, x_agent_token: str = Header(default=""), db: Sessi
             set_usage(db, device, "in_meeting", False, ev.ts)
     if body.in_meeting is not None:
         set_usage(db, device, "in_meeting", body.in_meeting)
-    # Ressourcenkonto der App beim Raum eintragen, solange dort noch nichts von Hand gepflegt ist
+    # Ressourcenkonto der App beim Raum eintragen. Ueberschrieben wird nur, was leer ist oder vom Agent stammt
+    # (gleich dem zuletzt gemeldeten Konto); von Hand eingetragene Werte bleiben.
     if device.room_id and (body.mtr_account or body.mtr_display_name):
         room = db.get(Location, device.room_id)
         if room is not None:
-            if body.mtr_account and not room.resource_email:
+            if body.mtr_account and (not room.resource_email or room.resource_email == old_account[:256]):
                 room.resource_email = body.mtr_account[:256]
-            if body.mtr_display_name and not room.resource_name:
+            if body.mtr_display_name and (not room.resource_name or room.resource_name == old_display[:256]):
                 room.resource_name = body.mtr_display_name[:256]
     if body.crestron_discovery_ran:
         apply_agent_crestron(db, device, body.crestron_devices)

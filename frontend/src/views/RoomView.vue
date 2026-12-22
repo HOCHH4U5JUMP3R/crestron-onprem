@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   api, deviceKindLabels, fmtTime, formatUptime, roomColumns, statusLabels,
-  type Device, type DeviceEvent, type FoundDevice, type RoomOverview,
+  type Device, type DeviceEvent, type FoundDevice, type Location, type RoomOverview,
 } from '../api'
 
 const props = defineProps<{ id: string }>()
@@ -16,6 +16,27 @@ let timer: number | undefined
 
 const pc = computed(() => devices.value.find((d) => d.kind === 'mtr_pc' && d.details?.uptime_seconds != null)
   ?? devices.value.find((d) => d.kind === 'mtr_pc') ?? null)
+
+/** Am PC angemeldetes Ressourcenkonto, wenn es von den Angaben am Raum abweicht (z. B. von Hand eingetragen) */
+const accountDiff = computed(() => {
+  const acc = String(pc.value?.details?.mtr_account || '')
+  const name = String(pc.value?.details?.mtr_display_name || '')
+  if (!room.value || (!acc && !name)) return null
+  const differs = (acc && acc.toLowerCase() !== (room.value.resource_email || '').toLowerCase())
+    || (name && name !== room.value.resource_name)
+  return differs ? { acc, name } : null
+})
+async function takeAccount() {
+  const d = accountDiff.value
+  if (!d) return
+  const loc = (await api<Location[]>('/api/locations')).find((l) => l.id === Number(props.id))
+  if (!loc) return
+  await api(`/api/locations/${loc.id}`, { method: 'PUT', body: {
+    name: loc.name, kind: loc.kind, parent_id: loc.parent_id, notes: loc.notes,
+    credential_profile_id: loc.credential_profile_id,
+    resource_name: d.name || loc.resource_name, resource_email: d.acc || loc.resource_email } })
+  await load()
+}
 
 async function load() {
   try {
@@ -75,6 +96,12 @@ onUnmounted(() => window.clearInterval(timer))
     <p v-if="room.resource_name || room.resource_email" style="margin: 0 0 4px">
       {{ room.resource_name }}<template v-if="room.resource_name && room.resource_email"> · </template>
       <a v-if="room.resource_email" :href="`mailto:${room.resource_email}`">{{ room.resource_email }}</a>
+    </p>
+    <p v-if="accountDiff" class="notice" style="margin: 4px 0 8px">
+      Am Teams-Rooms-PC angemeldet: <strong>{{ accountDiff.name }}</strong>
+      <template v-if="accountDiff.name && accountDiff.acc"> · </template>{{ accountDiff.acc }}
+      <template v-if="room.resource_name || room.resource_email"> – am Raum ist ein anderes Konto eingetragen.</template>
+      <button class="link" style="margin-left: 8px" @click="takeAccount">Übernehmen</button>
     </p>
     <p class="muted">{{ room.path || '–' }} · {{ statusLabels[room.status] }}
       <span v-if="room.pc_uptime_seconds != null"> · PC läuft seit {{ formatUptime(room.pc_uptime_seconds) }}</span>

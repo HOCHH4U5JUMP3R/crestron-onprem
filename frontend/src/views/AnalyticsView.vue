@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { api } from '../api'
+import ScopeSelect from '../components/ScopeSelect.vue'
+import { scope, withScope } from '../scope'
 
 interface RoomStat { room_id: number; room: string; path: string; availability_percent: number | null; meeting_hours: number }
 const days = ref(7)
 const rows = ref<RoomStat[]>([])
 
 async function load() {
-  rows.value = (await api<{ rooms: RoomStat[] }>(`/api/analytics?days=${days.value}`)).rooms
+  rows.value = (await api<{ rooms: RoomStat[] }>(withScope(`/api/analytics?days=${days.value}`))).rooms
     .sort((a, b) => (a.availability_percent ?? 101) - (b.availability_percent ?? 101))
 }
-watch(days, load)
+watch([days, scope], load)
 onMounted(load)
 </script>
 
 <template>
-  <h1>Auswertung</h1>
+  <div class="page-head"><h1>Auswertung</h1><ScopeSelect /></div>
   <div class="toolbar">
     <label>Zeitraum
       <select v-model.number="days">

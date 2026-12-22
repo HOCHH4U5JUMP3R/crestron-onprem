@@ -3,8 +3,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type Wallboard, type WallRoom } from '../api'
 import AlertBanner from '../components/AlertBanner.vue'
+import { setKioskScope, withScope } from '../scope'
 
-/** Wandanzeige fuer den Monitor im Buero: #/wall?key=<KIOSK_KEY>. Nur lesend, ohne Anmeldung. */
+/** Wandanzeige fuer den Monitor im Buero: #/wall?key=<KIOSK_KEY>[&standort=<ID>]. Nur lesend, ohne Anmeldung. */
 const route = useRoute()
 const ready = ref(false)
 const data = ref<Wallboard | null>(null)
@@ -15,7 +16,7 @@ let timers: number[] = []
 
 async function load() {
   try {
-    data.value = await api<Wallboard>('/api/wallboard')
+    data.value = await api<Wallboard>(withScope('/api/wallboard'))
     error.value = ''
   } catch (e: any) {
     error.value = e.status === 401 ? 'Schlüssel für die Wandanzeige fehlt oder ist falsch (#/wall?key=…)' : e.message
@@ -57,6 +58,8 @@ function fmt(n: number | null | undefined, digits = 0) {
 onMounted(() => {
   const key = String(route.query.key || '')
   if (key) sessionStorage.setItem('kioskKey', key)
+  const loc = Number(route.query.standort)
+  setKioskScope(Number.isFinite(loc) && loc > 0 ? loc : null)
   ready.value = true
   tick()
   load()
@@ -68,7 +71,7 @@ onUnmounted(() => timers.forEach((t) => window.clearInterval(t)))
 <template>
   <div v-if="ready" class="wb">
     <header class="wb-head">
-      <div><span class="wb-title">Konferenzräume</span><span class="wb-sub">Teams Rooms · Crestron</span></div>
+      <div><span class="wb-title">Konferenzräume<template v-if="data?.scope"> · {{ data.scope.name }}</template></span><span class="wb-sub">{{ data?.scope?.path ? `${data.scope.path} · ` : '' }}Teams Rooms · Crestron</span></div>
       <div class="wb-clock"><span>{{ clock }}</span><small>{{ date }}</small></div>
     </header>
     <p v-if="error" class="error">{{ error }}</p>

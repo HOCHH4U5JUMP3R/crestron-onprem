@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api, type CredentialProfile, type SettingsMap } from '../api'
+import { api, type CredentialProfile, type Scope, type SettingsMap } from '../api'
 
 /** Einstellungen, die sonst in der .env stehen, plus Crestron-Zugangsdaten. */
 const s = ref<SettingsMap | null>(null)
@@ -53,7 +53,9 @@ const label: Record<string, string> = {
 
 const installCmd = computed(() =>
   `powershell -ExecutionPolicy Bypass -File .\\install-agent.ps1 -ServerUrl ${origin} -EnrollKey ${v.value.agent_enroll_key || '<Schlüssel>'}`)
-const wallUrl = computed(() => `${origin}/#/wall?key=${v.value.kiosk_key || ''}`)
+const wallScope = ref<number | null>(null)
+const scopes = ref<Scope[]>([])
+const wallUrl = computed(() => `${origin}/#/wall?key=${v.value.kiosk_key || ''}${wallScope.value != null ? `&standort=${wallScope.value}` : ''}`)
 function toggleDay(d: number) {
   const set = new Set<number>(v.value.work_days ?? [])
   set.has(d) ? set.delete(d) : set.add(d)
@@ -86,7 +88,7 @@ async function deleteProfile(p: CredentialProfile) {
   await loadProfiles()
 }
 
-onMounted(() => { load(); loadProfiles() })
+onMounted(async () => { load(); loadProfiles(); try { scopes.value = await api<Scope[]>('/api/scopes') } catch { /* leer */ } })
 </script>
 
 <template>
@@ -161,7 +163,14 @@ onMounted(() => { load(); loadProfiles() })
     <!-- Wandanzeige -->
     <section class="card">
       <h2>Wandanzeige</h2>
-      <p class="muted">Die Wandanzeige braucht keine Anmeldung; der Schlüssel in der Adresse erlaubt nur das Lesen.</p>
+      <p class="muted">Die Wandanzeige braucht keine Anmeldung; der Schlüssel in der Adresse erlaubt nur das Lesen.
+        Für jeden Standort kann ein eigener Bildschirm laufen: Standort wählen und die Adresse dort öffnen.</p>
+      <label style="margin-bottom: 10px">Was soll der Bildschirm zeigen?
+        <select v-model="wallScope" style="max-width: 360px">
+          <option :value="null">Alle Standorte</option>
+          <option v-for="s in scopes" :key="s.id" :value="s.id">{{ '\u00a0\u00a0\u00a0'.repeat(s.depth) }}{{ s.name }} ({{ s.rooms }} Räume)</option>
+        </select>
+      </label>
       <label>Adresse für den Bildschirm
         <div class="keyrow">
           <input :value="v.kiosk_key ? (show.kiosk ? wallUrl : wallUrl.replace(v.kiosk_key, '•'.repeat(16))) : ''" readonly

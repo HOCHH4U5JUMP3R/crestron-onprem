@@ -194,5 +194,41 @@ def worst_status(devices: list[Device]) -> DeviceStatus:
     return max((d.status for d in monitored), key=lambda s: STATUS_RANK[s])
 
 
-def rooms(db: Session) -> list[Location]:
-    return list(db.scalars(select(Location).where(Location.kind == LocationKind.room).order_by(Location.name)))
+def rooms(db: Session, under: int | None = None) -> list[Location]:
+    """Alle Raeume, mit under nur die unterhalb dieses Standorts/Gebaeudes/dieser Etage (oder der Raum selbst)."""
+    all_rooms = list(db.scalars(select(Location).where(Location.kind == LocationKind.room).order_by(Location.name)))
+    if under is None:
+        return all_rooms
+    ids = room_ids_under(db, under)
+    return [r for r in all_rooms if r.id in ids]
+
+
+def room_ids_under(db: Session, location_id: int) -> set[int]:
+    locs = list(db.scalars(select(Location)))
+    children: dict[int | None, list[Location]] = {}
+    for loc in locs:
+        children.setdefault(loc.parent_id, []).append(loc)
+    start = next((loc for loc in locs if loc.id == location_id), None)
+    if start is None:
+        return set()
+    out, stack = set(), [start]
+    while stack:
+        node = stack.pop()
+        if node.kind == LocationKind.room:
+            out.add(node.id)
+        stack.extend(children.get(node.id, []))
+    return out
+
+
+def scopes(db: Session) -> list[dict]:
+    """Standorte, Gebaeude und Etagen, unter denen Raeume liegen: zur Auswahl in Webinterface und Wandanzeige."""
+    out = []
+    for loc in db.scalars(select(Location).where(Location.kind != LocationKind.room)):
+        n = len(room_ids_under(db, loc.id))
+        if n:
+            path = location_path(loc)
+            out.append({"id": loc.id, "name": loc.name, "kind": loc.kind.value, "path": path,
+                        "label": f"{path} / {loc.name}" if path else loc.name, "rooms": n,
+                        "depth": path.count(" / ") + 1 if path else 0})
+    out.sort(key=lambda s: s["label"].lower())
+    return out

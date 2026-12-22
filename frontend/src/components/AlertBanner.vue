@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, fmtTime, type AlertsResponse, type OpenAlert } from '../api'
+import { scope, withScope } from '../scope'
 
 /** Offene Alarme oben auf der Seite, mit Ton bei neuen unquittierten Alarmen. readonly = Wandanzeige. */
 const props = defineProps<{ readonly?: boolean; compact?: boolean; max?: number }>()
@@ -53,7 +54,7 @@ function sinceText(ts: string) {
 let lastBeep = 0
 async function load() {
   try {
-    const r = await api<AlertsResponse>('/api/alerts')
+    const r = await api<AlertsResponse>(withScope('/api/alerts'))
     open.value = r.open
     error.value = ''
     // Ton bei neuen unquittierten Alarmen, danach alle 5 Minuten, solange etwas unquittiert ist
@@ -74,6 +75,7 @@ async function ack(a: OpenAlert) {
   await load()
 }
 
+watch(scope, load)
 watch(unacked, (v) => { document.title = v.length ? `(${v.length}) Alarm – Crestron` : 'Crestron On-Premise' })
 onMounted(() => {
   try { audio = new AudioContext(); soundOn.value = audio.state === 'running' } catch { /* kein Ton */ }

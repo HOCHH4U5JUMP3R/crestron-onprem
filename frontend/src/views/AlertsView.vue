@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, fmtTime, type AlertsResponse } from '../api'
 import AlertBanner from '../components/AlertBanner.vue'
+import ScopeSelect from '../components/ScopeSelect.vue'
+import { scope, withScope } from '../scope'
 
 const data = ref<AlertsResponse | null>(null)
 const testMsg = ref('')
 let timer: number | undefined
 const kindLabels: Record<string, string> = { raised: 'Alarm', changed: 'Geändert', resolved: 'Behoben', ack: 'Quittiert' }
 
-async function load() { data.value = await api<AlertsResponse>('/api/alerts') }
+async function load() { data.value = await api<AlertsResponse>(withScope('/api/alerts')) }
+watch(scope, load)
 async function teamsTest() {
   testMsg.value = 'Sende …'
   try {
@@ -21,7 +24,7 @@ onUnmounted(() => window.clearInterval(timer))
 </script>
 
 <template>
-  <h1>Alarme</h1>
+  <div class="page-head"><h1>Alarme</h1><ScopeSelect /></div>
   <AlertBanner />
   <p v-if="data && !data.open.length" class="muted">Keine offenen Alarme.</p>
   <h2>Verlauf</h2>

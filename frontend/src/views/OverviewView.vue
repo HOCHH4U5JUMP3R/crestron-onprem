@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, formatUptime, roomColumns, statusLabels, type RoomOverview } from '../api'
 import AlertBanner from '../components/AlertBanner.vue'
+import ScopeSelect from '../components/ScopeSelect.vue'
+import { scope, withScope } from '../scope'
 
 const props = defineProps<{ wall?: boolean }>()
 
@@ -15,12 +17,14 @@ let timer: number | undefined
 
 async function load() {
   try {
-    rooms.value = await api<RoomOverview[]>('/api/overview')
+    rooms.value = await api<RoomOverview[]>(withScope('/api/overview'))
     error.value = ''
   } catch (e: any) {
     error.value = e.message
   }
 }
+
+watch(scope, load)
 
 const counts = computed(() => {
   const c = { online: 0, warning: 0, offline: 0, unknown: 0 }
@@ -46,7 +50,7 @@ onUnmounted(() => window.clearInterval(timer))
 </script>
 
 <template>
-  <h1 v-if="!props.wall">Übersicht</h1>
+  <div v-if="!props.wall" class="page-head"><h1>Übersicht</h1><ScopeSelect /></div>
   <AlertBanner v-if="!props.wall" />
   <p v-if="error" class="error">{{ error }}</p>
   <div class="toolbar">

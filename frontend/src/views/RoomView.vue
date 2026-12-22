@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   api, deviceKindLabels, fmtTime, formatUptime, roomColumns, statusLabels,
-  type Device, type DeviceEvent, type RoomOverview,
+  type Device, type DeviceEvent, type FoundDevice, type RoomOverview,
 } from '../api'
 
 const props = defineProps<{ id: string }>()
@@ -10,6 +10,8 @@ const room = ref<RoomOverview | null>(null)
 const devices = ref<Device[]>([])
 const events = ref<DeviceEvent[]>([])
 const error = ref('')
+const found = ref<FoundDevice[]>([])
+const assigning = ref<number | null>(null)
 let timer: number | undefined
 
 const pc = computed(() => devices.value.find((d) => d.kind === 'mtr_pc' && d.details?.uptime_seconds != null)
@@ -17,7 +19,9 @@ const pc = computed(() => devices.value.find((d) => d.kind === 'mtr_pc' && d.det
 
 async function load() {
   try {
-    const [all, devs] = await Promise.all([api<RoomOverview[]>('/api/overview'), api<Device[]>('/api/devices')])
+    const [all, devs, near] = await Promise.all([api<RoomOverview[]>('/api/overview'), api<Device[]>('/api/devices'),
+      api<FoundDevice[]>(`/api/devices/found-near/${props.id}`)])
+    found.value = near
     room.value = all.find((r) => r.id === Number(props.id)) ?? null
     devices.value = devs.filter((d) => d.room_id === Number(props.id))
     events.value = pc.value ? await api<DeviceEvent[]>(`/api/devices/${pc.value.id}/events?limit=500`) : []
@@ -25,6 +29,16 @@ async function load() {
   } catch (e: any) {
     error.value = e.message
   }
+}
+
+async function assign(f: FoundDevice) {
+  const extra = f.other_rooms.length ? `\n\nAchtung: Wird auch in ${f.other_rooms.join(', ')} gefunden. Bitte am Hostnamen oder Aufkleber prüfen, ob es wirklich in diesem Raum steht.` : ''
+  if (!confirm(`${f.device.model || 'Gerät'} „${f.device.hostname || f.device.name}“ diesem Raum zuordnen?${extra}`)) return
+  assigning.value = f.device.id
+  try {
+    await api(`/api/devices/${f.device.id}/assign`, { method: 'POST', body: { room_id: Number(props.id) } })
+    await load()
+  } catch (e: any) { error.value = e.message } finally { assigning.value = null }
 }
 
 const problems = computed(() => (room.value?.status_reason || '').split('; ').filter(Boolean))
@@ -80,9 +94,28 @@ onUnmounted(() => window.clearInterval(timer))
           <span v-if="room.cells[c.key]?.state && room.cells[c.key].state !== 'none'" class="dot" :class="room.cells[c.key].state" />
           <strong>{{ c.label }}</strong>
         </div>
-        <div class="muted">{{ room.cells[c.key]?.state === 'none' || !room.cells[c.key] ? 'nicht vorhanden' : room.cells[c.key].text || '–' }}</div>
+        <div class="muted">{{ room.cells[c.key]?.state === 'none' || !room.cells[c.key] ? (c.key === 'airmedia' && found.some((f) => (f.device.model || '').toUpperCase().startsWith('AM-')) ? 'gefunden, noch nicht zugeordnet' : 'nicht vorhanden') : room.cells[c.key].text || '–' }}</div>
       </component>
     </div>
+
+    <template v-if="found.length">
+      <h2>Im Netz dieses Raums gefunden, noch ohne Raum</h2>
+      <p class="muted" style="margin-top: -6px">Der Teams-Rooms-PC dieses Raums findet diese Crestron-Geräte, sie sind aber
+        noch keinem Raum zugeordnet. Geräte, die auch andere Räume finden, stehen unten.</p>
+      <table>
+        <thead><tr><th>Gerät</th><th>Modell</th><th>IP / MAC</th><th>Auch gefunden in</th><th /></tr></thead>
+        <tbody>
+          <tr v-for="f in found" :key="f.device.id">
+            <td><RouterLink :to="`/devices/${f.device.id}`">{{ f.device.hostname || f.device.name }}</RouterLink>
+              <div class="muted">{{ f.device.serial }}</div></td>
+            <td>{{ f.device.model || '–' }}</td>
+            <td>{{ f.device.ip || '–' }}<div class="muted">{{ f.device.mac }}</div></td>
+            <td :class="{ muted: !f.other_rooms.length }">{{ f.other_rooms.length ? f.other_rooms.join(', ') : 'nur hier' }}</td>
+            <td style="text-align: right"><button :disabled="assigning === f.device.id" @click="assign(f)">Diesem Raum zuordnen</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
 
     <h2>Geräte</h2>
     <table>

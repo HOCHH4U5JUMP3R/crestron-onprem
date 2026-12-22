@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -111,6 +112,7 @@ def apply_agent_crestron(db: Session, pc: Device, items: list) -> None:
     - Geraete des Raums, die der Agent nicht mehr findet, gelten als offline.
     """
     now = utcnow().isoformat()
+    cutoff = (utcnow() - timedelta(days=7)).isoformat()
     seen: set[int] = set()
     for item in items:
         if _is_crestron_pc(db, item):
@@ -137,6 +139,10 @@ def apply_agent_crestron(db: Session, pc: Device, items: list) -> None:
             # gefunden, aber noch keinem Raum zugeordnet
             details["agent_report_at"] = now
             details.pop("agent_pc_id", None)
+            # Welche Teams-Rooms-PCs das Geraet sehen: daraus schlaegt die Raumseite die Zuordnung vor
+            seen_by = {k: v for k, v in (details.get("seen_by") or {}).items() if v >= cutoff}
+            seen_by[str(pc.id)] = now
+            details["seen_by"] = seen_by
             device.details = details
             update_inventory(db, device, {"mac": mac, "hostname": item.hostname, "model": item.model,
                                           "firmware": item.firmware})

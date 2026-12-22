@@ -516,3 +516,47 @@ def test_credential_profiles_inheritance_and_agent_config(logged_in, monkeypatch
     c.delete(f"/api/credential-profiles/{werk['id']}")
     assert c.get("/api/agent/config", headers={"X-Agent-Token": token}).json()["crestron_username"] == "admin"
     assert std["is_default"]
+
+
+def test_location_filter_everywhere(logged_in, monkeypatch):
+    from datetime import timedelta
+
+    from app.alerts import evaluate
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import utcnow
+
+    monkeypatch.setattr(settings, "alert_delay", 0)
+    monkeypatch.setattr(settings, "teams_webhook_url", "")
+    monkeypatch.setattr(settings, "kiosk_key", "wand")
+    c = logged_in
+    r1 = _room(c)                                    # Hamburg / Haus A / 3. OG / Raum 3.14
+    site2 = c.post("/api/locations", json={"name": "Nürnberg", "kind": "site"}).json()
+    b2 = c.post("/api/locations", json={"name": "Werk 1", "kind": "building", "parent_id": site2["id"]}).json()
+    r2 = c.post("/api/locations", json={"name": "Raum 0.01", "kind": "room", "parent_id": b2["id"]}).json()
+    c.post("/api/locations", json={"name": "Leer", "kind": "site"})
+    for r in (r1, r2):
+        pc = c.post("/api/devices", json={"name": f"PC-{r['id']}", "kind": "mtr_pc", "room_id": r["id"]}).json()
+        t = c.post(f"/api/devices/{pc['id']}/agent-token").json()["token"]
+        c.post("/api/agent/report", headers={"X-Agent-Token": t}, json={"mtr_app_running": r is r2})
+    with SessionLocal() as db:
+        evaluate(db, now=utcnow() + timedelta(minutes=1), sender=lambda p: True)
+
+    h = {"X-Kiosk-Key": "wand"}
+    c.cookies.clear()
+    scopes = c.get("/api/scopes", headers=h).json()
+    assert [s["label"] for s in scopes] == ["Hamburg", "Hamburg / Haus A", "Hamburg / Haus A / 3. OG",
+                                            "Nürnberg", "Nürnberg / Werk 1"]
+    hh = scopes[0]["id"]
+    assert [r["id"] for r in c.get(f"/api/overview?location={hh}", headers=h).json()] == [r1["id"]]
+    assert [r["id"] for r in c.get(f"/api/overview?location={site2['id']}", headers=h).json()] == [r2["id"]]
+    assert len(c.get("/api/overview", headers=h).json()) == 2
+    al = c.get(f"/api/alerts?location={hh}", headers=h).json()
+    assert [a["room_id"] for a in al["open"]] == [r1["id"]] and all(e["room_id"] == r1["id"] for e in al["history"])
+    assert c.get(f"/api/alerts?location={site2['id']}", headers=h).json() == {"open": [], "history": [], "teams": False}
+    w = c.get(f"/api/wallboard?location={site2['id']}", headers=h).json()
+    assert w["rooms_total"] == 1 and w["rooms_with_alarm"] == 0 and w["scope"]["name"] == "Nürnberg"
+    assert c.get(f"/api/wallboard?location={hh}", headers=h).json()["rooms_with_alarm"] == 1
+    assert c.get("/api/wallboard", headers=h).json()["scope"] is None
+    c.post("/api/login", json={"username": "admin", "password": "admin-passwort-123"})
+    assert [r["room_id"] for r in c.get(f"/api/analytics?location={b2['id']}").json()["rooms"]] == [r2["id"]]

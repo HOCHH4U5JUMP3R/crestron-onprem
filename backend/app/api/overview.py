@@ -77,9 +77,9 @@ def _pc_cell(pcs: list[Device]) -> RoomCell:
 
 
 @router.get("/overview", response_model=list[RoomOverview], dependencies=[Depends(viewer)])
-def overview(db: Session = Depends(get_db)):
+def overview(location: int | None = None, db: Session = Depends(get_db)):
     result = []
-    for room in rooms(db):
+    for room in rooms(db, location):
         devs = list(room.devices)
         pcs = [d for d in devs if d.kind == DeviceKind.mtr_pc]
         pc = next((d for d in pcs if (d.details or {}).get("uptime_seconds") is not None), pcs[0] if pcs else None)
@@ -135,13 +135,13 @@ def _intervals(events: list[DeviceEvent], start: datetime, end: datetime, initia
 
 
 @router.get("/analytics", dependencies=[Depends(current_user)])
-def analytics(days: int = 7, db: Session = Depends(get_db)):
+def analytics(days: int = 7, location: int | None = None, db: Session = Depends(get_db)):
     """Verfuegbarkeit und Meetingzeit je Raum im gewaehlten Zeitraum."""
     days = max(1, min(days, 365))
     end = datetime.now(timezone.utc)
     start = end - timedelta(days=days)
     out = []
-    for room in rooms(db):
+    for room in rooms(db, location):
         devs = [d for d in room.devices if d.kind.value != "manual"]
         availability = []
         meeting_seconds = 0.0

@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from ..auth import viewer
 from ..config import settings
 from ..db import get_db
-from ..models import AlertEvent, AlertState, DeviceEvent, DeviceKind, DeviceStatus, utcnow
-from ..services import location_path, rooms, worst_status
+from ..models import AlertEvent, AlertState, DeviceEvent, DeviceKind, DeviceStatus, Location, utcnow
+from ..services import location_path, rooms, scopes, worst_status
 from .overview import _aware, _intervals
 
 router = APIRouter(prefix="/api", tags=["Wandanzeige"])
@@ -56,8 +56,14 @@ def _overlap(intervals, windows) -> float:
     return sum(max(0.0, (min(e, we) - max(b, wb)).total_seconds()) for b, e in intervals for wb, we in windows)
 
 
+@router.get("/scopes", dependencies=[Depends(viewer)])
+def list_scopes(db: Session = Depends(get_db)):
+    """Auswahl fuer den Standortfilter (auch fuer die Wandanzeige ohne Anmeldung)."""
+    return scopes(db)
+
+
 @router.get("/wallboard", dependencies=[Depends(viewer)])
-def wallboard(db: Session = Depends(get_db)):
+def wallboard(location: int | None = None, db: Session = Depends(get_db)):
     tz = ZoneInfo(settings.timezone)
     now = utcnow()
     local_now = now.astimezone(tz)
@@ -66,8 +72,10 @@ def wallboard(db: Session = Depends(get_db)):
     week_start = week_start_local.astimezone(now.tzinfo)
     day_start = datetime.combine(today, time.min, tz).astimezone(now.tzinfo)
 
-    room_list = [r for r in rooms(db) if r.devices]
-    states = {s.room_id: s for s in db.scalars(select(AlertState).where(AlertState.raised_at.is_not(None)))}
+    room_list = [r for r in rooms(db, location) if r.devices]
+    in_scope = {r.id for r in rooms(db, location)}
+    states = {s.room_id: s for s in db.scalars(select(AlertState).where(AlertState.raised_at.is_not(None)))
+              if s.room_id in in_scope}
     tiles = []
     for r in room_list:
         st = states.get(r.id)
@@ -79,7 +87,8 @@ def wallboard(db: Session = Depends(get_db)):
         })
 
     # Alarme dieser Woche (plus offene, die frueher begonnen haben)
-    alert_events = list(db.scalars(select(AlertEvent).where(AlertEvent.kind.in_(("raised", "resolved")))))
+    alert_events = [e for e in db.scalars(select(AlertEvent).where(AlertEvent.kind.in_(("raised", "resolved"))))
+                    if e.room_id in in_scope]
     periods = _alarm_periods(alert_events, {k: v.raised_at for k, v in states.items()}, now)
     week_periods = [(rid, b, e) for rid, b, e in periods if (e or now) > week_start]
     resolved_week = [(b, e) for _, b, e in week_periods if e is not None and e >= week_start]
@@ -141,8 +150,10 @@ def wallboard(db: Session = Depends(get_db)):
                 if day["start"] <= _aware(e.ts) < day["end"]:
                     day["alarms"] += 1
 
+    scope = db.get(Location, location) if location is not None else None
     return {
         "now": now,
+        "scope": None if scope is None else {"id": scope.id, "name": scope.name, "path": location_path(scope)},
         "rooms_total": len(room_list),
         "rooms_in_meeting": sum(1 for t in tiles if t["in_meeting"]),
         "rooms_with_alarm": len(states),

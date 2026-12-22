@@ -120,7 +120,12 @@ export interface WallRoom {
   alarm: 'open' | 'acked' | null; problems: string[]; resource_name: string
 }
 export interface WallDay { day: string; date: string; meetings: number; meeting_hours: number; alarms: number; future: boolean }
+export interface Scope {
+  id: number; name: string; kind: string; path: string; label: string; rooms: number; depth: number
+}
+
 export interface Wallboard {
+  scope: { id: number; name: string; path: string } | null
   now: string; rooms_total: number; rooms_in_meeting: number; rooms_with_alarm: number; alarms_unacked: number
   rooms_with_warning: number; resolved_today: number; resolved_week: number
   availability_week: number | null; mttr_week_minutes: number | null

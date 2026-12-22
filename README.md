@@ -187,6 +187,10 @@ Auf dem Windows-PC eine Verknüpfung mit diesem Ziel anlegen und in den Autostar
 Den Schlüssel erzeugst und kopierst du unter **Einstellungen → Wandanzeige**. Edge startet dann nach jeder Anmeldung im Vollbild mit der Wandanzeige. `--autoplay-policy` erlaubt den Alarmton
 ohne vorherigen Klick. Beenden mit Alt+F4.
 
+Soll ein Bildschirm nur einen Standort zeigen, dort unter **Einstellungen → Wandanzeige** den Standort wählen und
+die erzeugte Adresse nehmen; sie endet dann auf `&standort=<Nummer>`. So kann an jedem Standort ein eigener
+Bildschirm laufen.
+
 ## Einrichtung der Teams-Rooms-PCs
 
 ### Voraussetzungen
@@ -373,6 +377,7 @@ Mikrofon und Lautsprecher prüft das System ohnehin über die Hardware-Prüfung 
 
 | Seite | Inhalt |
 | --- | --- |
+| *(oben rechts)* | **Standortauswahl** auf Übersicht, Alarme und Auswertung: alle Standorte oder ein Standort, Gebäude oder eine Etage. Die Wahl gilt für alle drei Seiten und bleibt im Browser gespeichert. Die Zahl am Menüpunkt Alarme zählt immer alle Standorte. |
 | **Übersicht** | Offene Alarme und alle Räume mit Ampeln. Klick auf einen Raum öffnet die Raumseite. |
 | **Alarme** | Offene Alarme zum Quittieren und der Verlauf |
 | **Räume** | Baum aus Standort, Gebäude, Etage und Raum mit Suche und Status; rechts Bearbeiten, Verschieben, mehrere Räume auf einmal anlegen, Zugangsdaten zuweisen |
@@ -427,7 +432,10 @@ Workflow gehört dem Konto, das ihn anlegt; am besten ein Funktionskonto verwend
 
 ### Wandanzeige
 
-Die Wandanzeige (`http://<server>/#/wall?key=<KIOSK_KEY>`) zeigt auf einen Blick:
+Die Wandanzeige (`http://<server>/#/wall?key=<KIOSK_KEY>`, für einen Standort mit `&standort=<Nummer>`) zeigt
+für alle oder einen Standort auf einen Blick:
+
+![Wandanzeige für einen Standort](docs/images/wandanzeige-standort.png)
 
 - **Kennzahlen:** Räume überwacht, Meeting läuft, Störungen jetzt, behoben heute und diese Woche, Verfügbarkeit
   der Woche mit durchschnittlicher Behebungszeit, Auslastung der Woche, Meetings der Woche

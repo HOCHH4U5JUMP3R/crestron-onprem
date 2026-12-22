@@ -443,10 +443,15 @@ def test_room_resource_fields_and_agent_autofill(logged_in):
     c.post("/api/agent/report", headers=h, json={"mtr_account": "MR-Test@firma.de", "mtr_display_name": "MR Test"})
     r = next(x for x in c.get("/api/locations").json() if x["id"] == room["id"])
     assert r["resource_email"] == "MR-Test@firma.de" and r["resource_name"] == "MR Test"
+    # anderes Konto am PC angemeldet: vom Agent eingetragene Werte folgen
+    c.post("/api/agent/report", headers=h, json={"mtr_account": "MR-Neu@firma.de", "mtr_display_name": "MR Neu"})
+    r = next(x for x in c.get("/api/locations").json() if x["id"] == room["id"])
+    assert r["resource_email"] == "MR-Neu@firma.de" and r["resource_name"] == "MR Neu"
     # von Hand gepflegte Werte ueberschreibt der Agent nicht
     upd = {k: r[k] for k in ("name", "kind", "parent_id", "notes")} | {"resource_name": "Besprechung 1.12",
                                                                          "resource_email": "mr-1.12@firma.de"}
     assert c.put(f"/api/locations/{room['id']}", json=upd).status_code == 200
+    c.post("/api/agent/report", headers=h, json={"mtr_account": "MR-Test@firma.de", "mtr_display_name": "MR Test"})
     c.post("/api/agent/report", headers=h, json={"mtr_account": "MR-Test@firma.de", "mtr_display_name": "MR Test"})
     o = next(x for x in c.get("/api/overview").json() if x["id"] == room["id"])
     assert o["resource_name"] == "Besprechung 1.12" and o["resource_email"] == "mr-1.12@firma.de"
